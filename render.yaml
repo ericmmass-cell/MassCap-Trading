@@ -2,10 +2,16 @@ services:
   - type: web
     name: signal-convergence
     runtime: python
-    plan: free
+    plan: starter
     buildCommand: ""
     startCommand: "python3 server.py"
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.9
+      - key: DATA_DIR
+        value: /var/data
     autoDeploy: true
+    disk:
+      name: signal-data
+      mountPath: /var/data
+      sizeGB: 1

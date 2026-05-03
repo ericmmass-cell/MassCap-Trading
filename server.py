@@ -42,6 +42,38 @@ SERVE_DIR = os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(SERVE_DIR, '.cache')
 CACHE_TTL = 900  # 15 minutes
 
+# DATA_DIR holds files that MUST persist across restarts and redeploys:
+# paper portfolio, watchlist, score history, Alpaca config, future Outreach data.
+# In production (Render) this is mounted to a persistent disk via $DATA_DIR.
+# Locally it falls back to .cache/ so existing files keep working.
+DATA_DIR = os.environ.get('DATA_DIR') or CACHE_DIR
+try:
+    os.makedirs(DATA_DIR, exist_ok=True)
+except Exception as e:
+    print(f'[startup] could not create DATA_DIR={DATA_DIR}: {e}', file=sys.stderr)
+
+# On first boot in a fresh container, seed the persistent disk from the
+# files committed in the repo's .cache/ directory. After that, the disk is
+# the source of truth and writes never round-trip back through git.
+def _seed_persistent_data():
+    if DATA_DIR == CACHE_DIR:
+        return
+    seed_files = [
+        'paper_trades.json', 'local_score_history.json',
+        'local_watchlist.json', 'local_triggers.json', 'alpaca_config.json',
+    ]
+    for fname in seed_files:
+        src = os.path.join(CACHE_DIR, fname)
+        dst = os.path.join(DATA_DIR, fname)
+        if os.path.exists(src) and not os.path.exists(dst):
+            try:
+                with open(src, 'rb') as fr, open(dst, 'wb') as fw:
+                    fw.write(fr.read())
+                print(f'[startup] seeded {fname} from repo into persistent disk')
+            except Exception as e:
+                print(f'[startup] failed to seed {fname}: {e}', file=sys.stderr)
+_seed_persistent_data()
+
 # SEC EDGAR requires a valid User-Agent with contact info
 SEC_USER_AGENT = 'SignalConvergence/1.0 (research@example.com)'
 
@@ -2515,9 +2547,8 @@ def compute_trade_signals(live_signals=None):
 # PAPER TRADING
 # ---------------------------------------------------------------------------
 
-PAPER_TRADES_FILE = os.path.join(CACHE_DIR, '.cache', 'paper_trades.json')
-# Fix path - use CACHE_DIR directly
-PAPER_TRADES_FILE = os.path.join(CACHE_DIR, 'paper_trades.json')
+# User portfolio state — must persist across restarts/redeploys.
+PAPER_TRADES_FILE = os.path.join(DATA_DIR, 'paper_trades.json')
 
 
 PAPER_STARTING_CAPITAL = 1000  # real-money scale for user's actual starting bankroll
@@ -2529,7 +2560,7 @@ PAPER_STARTING_CAPITAL = 1000  # real-money scale for user's actual starting ban
 # Live Alpaca paper trading — real fills at real prices, real timing.
 # Config stored locally in .cache/alpaca_config.json with restricted permissions.
 
-ALPACA_CONFIG_FILE = os.path.join(CACHE_DIR, 'alpaca_config.json')
+ALPACA_CONFIG_FILE = os.path.join(DATA_DIR, 'alpaca_config.json')
 
 
 def _load_alpaca_config():
@@ -8046,7 +8077,7 @@ class SignalConvergenceHandler(http.server.SimpleHTTPRequestHandler):
 
             elif endpoint == 'paper/backups':
                 # List all recoverable backups (each reset saves one, max 10 retained)
-                backup_dir = os.path.join(CACHE_DIR, 'paper_trades_backups')
+                backup_dir = os.path.join(DATA_DIR, 'paper_trades_backups')
                 backups = []
                 if os.path.isdir(backup_dir):
                     for f in sorted(os.listdir(backup_dir), reverse=True):
@@ -8230,7 +8261,7 @@ class SignalConvergenceHandler(http.server.SimpleHTTPRequestHandler):
                 # Reset paper portfolio — keep a timestamped backup so a reset is recoverable
                 if os.path.exists(PAPER_TRADES_FILE):
                     try:
-                        backup_dir = os.path.join(CACHE_DIR, 'paper_trades_backups')
+                        backup_dir = os.path.join(DATA_DIR, 'paper_trades_backups')
                         os.makedirs(backup_dir, exist_ok=True)
                         ts = datetime.now().strftime('%Y%m%d_%H%M%S')
                         backup_path = os.path.join(backup_dir, f'paper_trades_{ts}.json')
@@ -8249,7 +8280,7 @@ class SignalConvergenceHandler(http.server.SimpleHTTPRequestHandler):
             elif endpoint == 'paper/restore':
                 # Restore from a specific backup filename
                 fname = body.get('filename', '')
-                backup_dir = os.path.join(CACHE_DIR, 'paper_trades_backups')
+                backup_dir = os.path.join(DATA_DIR, 'paper_trades_backups')
                 if not fname or '/' in fname or '..' in fname:
                     self._send_json({'error': 'Invalid backup filename'})
                 else:
@@ -8365,7 +8396,7 @@ class SignalConvergenceHandler(http.server.SimpleHTTPRequestHandler):
 
     def _load_local_json(self, name):
         """Load from local storage (cache dir)."""
-        path = os.path.join(CACHE_DIR, f'local_{name}.json')
+        path = os.path.join(DATA_DIR, f'local_{name}.json')
         if not os.path.exists(path):
             return [] if name == 'watchlist' else {}
         try:
@@ -8376,7 +8407,7 @@ class SignalConvergenceHandler(http.server.SimpleHTTPRequestHandler):
 
     def _save_local_json(self, name, data):
         """Save to local storage (cache dir)."""
-        path = os.path.join(CACHE_DIR, f'local_{name}.json')
+        path = os.path.join(DATA_DIR, f'local_{name}.json')
         with open(path, 'w') as f:
             json.dump(data, f)
 

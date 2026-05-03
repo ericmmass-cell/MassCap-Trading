@@ -1,0 +1,2 @@
+# Signal Convergence runs on the Python standard library only.
+# This file exists so Render auto-detects this as a Python project.

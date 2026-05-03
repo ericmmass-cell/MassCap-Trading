@@ -1,0 +1,910 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Signal Convergence v5 — Alpha Edge</title>
+  <meta name="description" content="Intelligence-grade dashboard: narrative briefings, convergence alerts, anomaly detection, and sector narratives from 6 independent smart-money sources.">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+
+  <!-- Styles -->
+  <link rel="stylesheet" href="./base.css">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <a href="#main-content" class="sr-only">Skip to content</a>
+
+  <div class="dashboard">
+    <!-- =============================================
+         HEADER
+         ============================================= -->
+    <header class="dashboard-header">
+      <div class="header-left">
+        <div class="logo">
+          <svg class="logo-mark" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <rect width="32" height="32" rx="6" fill="var(--color-surface-offset)"/>
+            <path d="M10.5 12.5C10.5 11.12 11.62 10 13 10H16C17.38 10 18.5 11.12 18.5 12.5C18.5 13.88 17.38 15 16 15H13" stroke="var(--color-primary)" stroke-width="2" stroke-linecap="round"/>
+            <path d="M13.5 15H19C20.38 15 21.5 16.12 21.5 17.5V17.5C21.5 18.88 20.38 20 19 20H16" stroke="var(--color-primary)" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="12" cy="20" r="1.5" fill="var(--color-primary)" opacity="0.5"/>
+            <circle cx="22" cy="10" r="1.5" fill="var(--color-primary)" opacity="0.5"/>
+          </svg>
+          <div class="logo-text">
+            <span class="logo-title">Signal Convergence</span>
+            <span class="logo-subtitle">Alpha Edge · v5</span>
+          </div>
+        </div>
+      </div>
+      <div class="header-center">
+        <div class="view-switcher" id="view-switcher">
+          <button class="view-btn active" data-view="intelligence">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            Intelligence
+          </button>
+          <button class="view-btn" data-view="holdings">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+            Holdings <span class="view-btn-badge" id="view-holdings-badge"></span>
+          </button>
+          <button class="view-btn" data-view="terminal">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            Data Terminal
+          </button>
+          <button class="view-btn" data-view="alpha-edge">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26"/></svg>
+            Alpha Edge
+          </button>
+          <button class="view-btn" data-view="backtest">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+            Backtest
+          </button>
+        </div>
+      </div>
+      <div class="header-right">
+        <div class="search-bar" id="search-bar">
+          <input type="text" class="search-input" id="search-input" placeholder="Search ticker..." aria-label="Search by ticker symbol" autocomplete="off" spellcheck="false" />
+          <button class="search-btn" id="search-btn" aria-label="Search">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
+            </svg>
+          </button>
+        </div>
+        <button class="btn-refresh" id="btn-refresh" aria-label="Refresh data">
+          <svg class="refresh-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+          </svg>
+          <span class="refresh-label">Refresh</span>
+        </button>
+        <div class="data-status" id="data-status">
+          <span class="status-dot demo"></span>
+          <span class="status-label">Demo Data</span>
+        </div>
+        <span class="header-timestamp" id="last-updated">Updated —</span>
+        <button class="btn-focus-mode active" id="btn-focus-mode" aria-label="Toggle small-cap focus mode" title="Showing mid & small-cap only">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>
+          <span class="focus-label">Alpha Focus</span>
+        </button>
+        <button class="btn-how" id="btn-how" aria-label="How it works">How It Works</button>
+        <button class="theme-toggle" data-theme-toggle aria-label="Switch to light mode">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- =============================================
+         MAIN CONTENT
+         ============================================= -->
+    <main class="dashboard-main" id="main-content">
+
+      <!-- SEARCH RESULTS HEADER -->
+      <div class="search-results-header" id="search-results-header" style="display:none;">
+        <span class="search-results-label">Showing signals for <strong id="search-results-ticker"></strong></span>
+        <button class="search-clear-btn" id="search-clear-btn">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          Clear search
+        </button>
+      </div>
+
+      <!-- ===== INTELLIGENCE VIEW ===== -->
+      <div class="view-intelligence" id="view-intelligence">
+
+        <!-- DAILY OPEN — the hero "what to do right now" block -->
+        <section class="daily-open" id="daily-open">
+          <div class="daily-open-loading">Loading...</div>
+        </section>
+
+        <!-- STATS BAR (compact) -->
+        <section class="stats-bar" id="stats-bar" aria-label="Summary statistics"></section>
+
+        <!-- CASCADE WATCH — sniper entry window alerts -->
+        <section class="cascade-watch-section" id="cascade-watch-section" aria-label="Cascade watch" style="display:none;">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+              Cascade Watch <span id="cascade-count" style="color:var(--color-bullish);font-size:11px;margin-left:8px;font-weight:700;"></span>
+            </span>
+            <span class="section-hint">Price has CONFIRMED the signal — entry window open NOW</span>
+          </div>
+          <div class="cascade-watch-grid" id="cascade-watch-grid"></div>
+        </section>
+
+        <!-- CATALYST COUNTDOWN — upcoming dated events -->
+        <section class="catalyst-calendar-section" id="catalyst-calendar-section" aria-label="Catalyst calendar" style="display:none;">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+              Catalyst Calendar
+            </span>
+            <span class="section-hint">Dated events within 90 days · binary catalysts flagged</span>
+          </div>
+          <div class="catalyst-grid" id="catalyst-grid"></div>
+        </section>
+
+        <!-- TODAY'S PICKS — single source of truth, plain English -->
+        <section class="todays-picks-section" id="todays-picks-section" aria-label="Today's picks">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              Today's Top Picks <span id="todays-picks-count" style="color:var(--color-text-muted);font-size:11px;margin-left:8px;font-weight:400;"></span>
+            </span>
+            <span class="section-hint">Ranked by actionable signal quality. What to consider buying now.</span>
+          </div>
+          <div class="todays-picks-grid" id="todays-picks-grid"></div>
+        </section>
+
+        <!-- SHORT CANDIDATES — bearish convergence -->
+        <section class="short-candidates-section" id="short-candidates-section" aria-label="Short candidates" style="display:none;">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><polyline points="23 18 13.5 8.5 8.5 13.5 1 6"/><polyline points="17 18 23 18 23 12"/></svg>
+              Short Candidates <span id="short-count" style="color:var(--color-bearish);font-size:11px;margin-left:8px;font-weight:700;"></span>
+            </span>
+            <span class="section-hint">Multi-source BEARISH convergence — avoid or consider shorting</span>
+          </div>
+          <div class="short-candidates-grid" id="short-candidates-grid"></div>
+        </section>
+
+        <!-- LIVE DATA FEEDS — Tier 5 real-time intel -->
+        <section class="live-feeds-section" id="live-feeds-section" aria-label="Live data feeds">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/></svg>
+              Live Data Feeds <span id="live-feeds-status" style="color:var(--color-bullish);font-size:10px;margin-left:8px;">●</span>
+            </span>
+            <span class="section-hint" id="live-feeds-updated">Yahoo news · FINRA short vol · SEC EDGAR real-time</span>
+          </div>
+          <!-- Tabbed live feeds — single card with 3 tabs -->
+          <div class="live-feeds-tabbed">
+            <div class="live-feeds-tabs">
+              <button class="lf-tab active" data-tab="press">📰 News</button>
+              <button class="lf-tab" data-tab="finra">🏛 Short Volume</button>
+              <button class="lf-tab" data-tab="edgar">📑 Filings</button>
+            </div>
+            <div class="live-feeds-panels">
+              <div id="press-release-panel" class="live-feed-card lf-tabpanel active" data-tabpanel="press"></div>
+              <div id="finra-short-panel" class="live-feed-card lf-tabpanel" data-tabpanel="finra" style="display:none;"></div>
+              <div id="edgar-realtime-panel" class="live-feed-card lf-tabpanel" data-tabpanel="edgar" style="display:none;"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- CONCENTRATION / KELLY — portfolio math panel -->
+        <section class="portfolio-math-section" id="portfolio-math-section" aria-label="Portfolio math" style="display:none;">
+          <div class="section-header">
+            <span class="section-label">Portfolio Math</span>
+            <span class="section-hint">Concentration risk · Kelly-optimal sizing from your trades</span>
+          </div>
+          <div class="portfolio-math-grid">
+            <div id="concentration-panel" class="portfolio-math-card"></div>
+            <div id="kelly-panel" class="portfolio-math-card"></div>
+          </div>
+        </section>
+
+        <!-- INTELLIGENCE BRIEFING -->
+        <section class="briefing-section" id="briefing-section" aria-label="Intelligence briefing">
+          <div class="section-header">
+            <span class="section-label">Today's Context</span>
+            <span class="briefing-timestamp" id="briefing-timestamp"></span>
+          </div>
+          <div class="briefing-panel" id="briefing-panel">
+            <div class="briefing-loading">Analyzing signals...</div>
+          </div>
+        </section>
+
+        <!-- Compact holdings indicator for Intelligence view (clickable shortcut to full Holdings tab) -->
+        <section class="holdings-compact" id="holdings-compact" style="display:none;">
+          <div class="holdings-compact-content">
+            <span class="holdings-compact-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><circle cx="12" cy="12" r="10"/></svg>
+              Open Positions
+            </span>
+            <span id="holdings-summary-badge"></span>
+            <span class="holdings-compact-hint" id="holdings-regime-hint"></span>
+            <button class="holdings-compact-goto" id="holdings-compact-goto">View Holdings Tab →</button>
+          </div>
+        </section>
+
+        <!-- PAPER PORTFOLIO -->
+        <section class="paper-portfolio-section" id="paper-portfolio-section" aria-label="Paper portfolio">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+              Paper Portfolio
+            </span>
+            <div class="paper-portfolio-actions">
+              <span class="section-hint" id="paper-portfolio-hint"></span>
+              <button class="btn-paper-add" id="btn-paper-add" title="Add a manual trade">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                Add Trade
+              </button>
+              <button class="btn-paper-reset" id="btn-paper-reset" title="Reset all paper trades">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+                Reset
+              </button>
+            </div>
+          </div>
+
+          <!-- Inline entry form (hidden by default) -->
+          <div class="paper-entry-form" id="paper-entry-form" style="display:none;">
+            <div class="entry-form-row">
+              <label>Ticker <input type="text" id="entry-ticker" placeholder="OKLO" autocomplete="off" spellcheck="false" maxlength="6" style="text-transform:uppercase"></label>
+              <label>Direction
+                <select id="entry-direction">
+                  <option value="bullish">Long</option>
+                  <option value="bearish">Short</option>
+                </select>
+              </label>
+              <label>Shares <input type="number" id="entry-shares" placeholder="auto" min="0.0001" step="0.0001"></label>
+              <label>Entry $ <input type="number" id="entry-price" placeholder="live" step="0.01" min="0"></label>
+              <label>Stop $ <input type="number" id="entry-stop" placeholder="auto" step="0.01" min="0"></label>
+              <label>Target $ <input type="number" id="entry-target" placeholder="auto" step="0.01" min="0"></label>
+              <label>Conviction
+                <select id="entry-conviction">
+                  <option value="standard">Standard</option>
+                  <option value="insider-congress">Insider-Congress</option>
+                  <option value="insider-activist">Insider-Activist</option>
+                  <option value="insider-congress-activist">IC + Activist</option>
+                  <option value="full-convergence" selected>Full Convergence</option>
+                </select>
+              </label>
+              <label>Pos % <input type="number" id="entry-pct" placeholder="12.5" step="0.5" min="1" max="50"></label>
+            </div>
+            <!-- Pre-commitment exit plan (Kahneman) — forces users to articulate exit BEFORE they hold -->
+            <div class="entry-commit-row">
+              <label class="entry-commit-label">
+                <span>Exit plan (required): <em>"I will exit this trade when ___"</em></span>
+                <textarea id="entry-exit-plan" rows="2" placeholder="e.g. 'Stop hits $50, target hits $75, OR any FDA decision comes out, OR 30 days with no follow-through'"></textarea>
+              </label>
+            </div>
+            <div class="entry-form-actions">
+              <span class="entry-form-hint" id="entry-form-hint">Leave blanks for auto: live price, ATR-based stop/target, config position size. Exit plan is mandatory.</span>
+              <button class="btn-entry-fetch" id="btn-entry-fetch" type="button">Get Live Price</button>
+              <button class="btn-entry-cancel" id="btn-entry-cancel" type="button">Cancel</button>
+              <button class="btn-entry-submit" id="btn-entry-submit" type="button">Enter Trade</button>
+            </div>
+          </div>
+
+          <div id="paper-portfolio-stats" class="paper-portfolio-stats"></div>
+          <div id="paper-portfolio-positions"></div>
+          <div id="paper-portfolio-closed"></div>
+        </section>
+
+        <!-- PERFORMANCE ANALYSIS (90-day alpha experiment) -->
+        <section class="performance-analysis-section" id="performance-analysis-section" aria-label="Performance analysis">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+              Alpha Experiment <span id="experiment-progress" style="color:var(--color-text-muted);font-size:11px;margin-left:8px;font-weight:400;">— no trades yet</span>
+            </span>
+            <span class="section-hint">90-day test · SPY-relative alpha</span>
+          </div>
+
+          <!-- Headline alpha block -->
+          <div class="alpha-headline" id="alpha-headline"></div>
+
+          <!-- Equity curve + statistics -->
+          <div class="alpha-chart-row">
+            <div class="backtest-chart-card" style="flex:2;">
+              <div class="backtest-chart-title">Cumulative Return: Strategy vs SPY</div>
+              <div style="position:relative;height:260px;"><canvas id="alpha-equity-chart"></canvas></div>
+            </div>
+            <div class="backtest-chart-card" style="flex:1;">
+              <div class="backtest-chart-title">Statistical Evidence</div>
+              <div id="alpha-statistics"></div>
+            </div>
+          </div>
+
+          <!-- Attribution grid -->
+          <div class="alpha-attribution-grid">
+            <div class="backtest-chart-card">
+              <div class="backtest-chart-title">Alpha by Conviction Tier</div>
+              <div id="alpha-by-conviction"></div>
+            </div>
+            <div class="backtest-chart-card">
+              <div class="backtest-chart-title">Alpha by Source Mix</div>
+              <div id="alpha-by-sources"></div>
+            </div>
+            <div class="backtest-chart-card">
+              <div class="backtest-chart-title">Alpha by Market Regime at Entry</div>
+              <div id="alpha-by-regime"></div>
+            </div>
+            <div class="backtest-chart-card">
+              <div class="backtest-chart-title">Alpha by Cap Tier</div>
+              <div id="alpha-by-cap"></div>
+            </div>
+          </div>
+
+          <!-- Best/worst trades -->
+          <div class="alpha-trades-row">
+            <div class="backtest-chart-card">
+              <div class="backtest-chart-title" style="color:var(--color-bullish)">Best Alpha Trades</div>
+              <div id="alpha-best-trades"></div>
+            </div>
+            <div class="backtest-chart-card">
+              <div class="backtest-chart-title" style="color:var(--color-bearish)">Worst Alpha Trades</div>
+              <div id="alpha-worst-trades"></div>
+            </div>
+          </div>
+
+          <!-- Open position alpha -->
+          <div id="alpha-open-positions"></div>
+        </section>
+
+        <!-- TRADE SIGNALS -->
+        <section class="trade-signals-section" id="trade-signals-section" aria-label="Trade signals">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              Active Trade Signals
+            </span>
+            <span class="section-hint" id="trade-signals-count">Loading...</span>
+          </div>
+          <div class="trade-signals-grid" id="trade-signals-grid">
+            <div style="color:var(--color-text-muted);padding:var(--space-4);font-family:var(--font-mono);font-size:12px;">Computing trade signals...</div>
+          </div>
+        </section>
+
+        <!-- ADVANCED SECTIONS (collapsed by default for simplicity) -->
+        <div class="advanced-sections-toggle">
+          <button class="btn-toggle-advanced" id="btn-toggle-advanced" aria-expanded="false">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="toggle-chevron"><polyline points="6 9 12 15 18 9"/></svg>
+            <span class="toggle-label">Show advanced analysis</span>
+          </button>
+          <span class="toggle-hint">Sector narratives, convergence thesis details, smart score leaderboard</span>
+        </div>
+
+        <div class="advanced-sections" id="advanced-sections" style="display:none;">
+
+          <!-- SIGNAL DECAY CALIBRATION (empirical evidence) -->
+          <section class="decay-calibration-section" aria-label="Signal decay calibration">
+            <div class="section-header">
+              <span class="section-label">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><path d="M3 3v18h18"/><polyline points="7 14 12 9 17 14"/></svg>
+                Signal Decay Calibration
+              </span>
+              <span class="section-hint">Empirical forward-return analysis · per-conviction · 95% bootstrap CI</span>
+            </div>
+            <div id="decay-calibration-content">
+              <div style="color:var(--color-text-muted);padding:var(--space-4);font-family:var(--font-mono);font-size:11px;">Loading backtest analysis... (takes ~10s on first load)</div>
+            </div>
+          </section>
+
+          <!-- CONVERGENCE THESIS CARDS -->
+          <section class="convergence-section" aria-label="Convergence thesis">
+            <div class="section-header">
+              <span class="section-label">Convergence Thesis</span>
+              <span class="section-hint">Click to explore · deeper per-ticker analysis</span>
+            </div>
+            <div class="convergence-grid" id="convergence-grid" role="list"></div>
+          </section>
+
+          <!-- SECTOR NARRATIVES -->
+          <section class="sector-narrative-section" aria-label="Sector narratives">
+            <div class="section-header">
+              <span class="section-label">By Sector</span>
+            </div>
+            <div class="sector-narrative-grid" id="sector-narrative-grid"></div>
+          </section>
+
+          <!-- SMART SCORE LEADERBOARD (compact) -->
+          <section class="smart-score-section" aria-label="Smart Score leaderboard">
+            <div class="section-header">
+              <span class="section-label">Top Ranked</span>
+              <div class="score-filters">
+                <button class="filter-btn active" data-score-filter="all">All</button>
+                <button class="filter-btn" data-score-filter="bullish">Bullish</button>
+                <button class="filter-btn" data-score-filter="bearish">Bearish</button>
+              </div>
+            </div>
+            <div class="smart-score-grid" id="smart-score-grid" role="list"></div>
+          </section>
+        </div>
+
+      </div>
+
+      <!-- ===== DATA TERMINAL VIEW ===== -->
+      <div class="view-terminal" id="view-terminal" style="display:none;">
+
+        <!-- SECTOR HEATMAP -->
+        <section class="sector-heatmap-section" aria-label="Sector signals">
+          <div class="section-header">
+            <span class="section-label">Sector Intelligence</span>
+            <div class="cap-tier-filters">
+              <button class="filter-btn active" data-cap="all">All Caps</button>
+              <button class="filter-btn" data-cap="mega">Mega</button>
+              <button class="filter-btn" data-cap="large">Large</button>
+              <button class="filter-btn" data-cap="mid">Mid</button>
+              <button class="filter-btn" data-cap="small">Small</button>
+            </div>
+          </div>
+          <div class="sector-grid" id="sector-grid"></div>
+        </section>
+
+        <!-- SIGNAL TIMELINE CHART -->
+        <section class="timeline-section" aria-label="Signal timeline">
+          <div class="signal-panel" style="max-height:none;">
+            <div class="panel-header">
+              <span class="panel-title">Signal Timeline</span>
+              <div class="timeline-range-filters">
+                <button class="filter-btn active" data-range="7">7d</button>
+                <button class="filter-btn" data-range="14">14d</button>
+                <button class="filter-btn" data-range="30">30d</button>
+              </div>
+            </div>
+            <div class="timeline-chart-container">
+              <canvas id="timeline-chart"></canvas>
+            </div>
+          </div>
+        </section>
+
+        <!-- THREE-COLUMN SIGNAL PANELS -->
+        <section class="panels-section" aria-label="Signal feeds">
+          <nav class="panel-tabs" aria-label="Signal panel tabs">
+            <button class="panel-tab active" data-panel="insider">Insider</button>
+            <button class="panel-tab" data-panel="congress">Congress</button>
+            <button class="panel-tab" data-panel="prediction">Prediction</button>
+            <button class="panel-tab" data-panel="activist">Activist</button>
+            <button class="panel-tab" data-panel="institutional">Instit.</button>
+            <button class="panel-tab" data-panel="short-interest">Short Int.</button>
+          </nav>
+
+          <div class="panels-grid">
+            <!-- PANEL 1: INSIDER TRADES -->
+            <div class="signal-panel panel-visible" data-panel="insider">
+              <div class="panel-header">
+                <span class="panel-title"><span class="dot insider"></span> Insider Trades</span>
+                <span class="panel-count" id="insider-count">0</span>
+              </div>
+              <div class="panel-filters">
+                <button class="filter-btn" data-filter-insider="buy">Buys Only</button>
+                <button class="filter-btn" data-filter-insider="sell">Sells Only</button>
+                <button class="filter-btn" data-filter-insider="ceo">CEO/CFO</button>
+              </div>
+              <div class="panel-body">
+                <table class="data-table" id="insider-table">
+                  <thead>
+                    <tr>
+                      <th data-sort="date" class="sorted">Date <span class="sort-icon">▼</span></th>
+                      <th data-sort="ticker">Ticker <span class="sort-icon">▼</span></th>
+                      <th>Insider</th>
+                      <th>Type</th>
+                      <th data-sort="value">Value <span class="sort-icon">▼</span></th>
+                      <th data-sort="strength">Str. <span class="sort-icon">▼</span></th>
+                    </tr>
+                  </thead>
+                  <tbody id="insider-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- PANEL 2: CONGRESSIONAL TRADES -->
+            <div class="signal-panel" data-panel="congress">
+              <div class="panel-header">
+                <span class="panel-title"><span class="dot congress"></span> Congressional Trades</span>
+                <span class="panel-count" id="congress-count">0</span>
+              </div>
+              <div class="panel-filters">
+                <button class="filter-btn" data-filter-congress="buy">Buys</button>
+                <button class="filter-btn" data-filter-congress="sell">Sells</button>
+                <button class="filter-btn" data-filter-party="D">Dem</button>
+                <button class="filter-btn" data-filter-party="R">Rep</button>
+                <button class="filter-btn" data-filter-chamber="Senate">Senate</button>
+                <button class="filter-btn" data-filter-chamber="House">House</button>
+              </div>
+              <div class="panel-body">
+                <table class="data-table" id="congress-table">
+                  <thead>
+                    <tr>
+                      <th data-sort="date" class="sorted">Date <span class="sort-icon">▼</span></th>
+                      <th data-sort="ticker">Ticker <span class="sort-icon">▼</span></th>
+                      <th>Lawmaker</th>
+                      <th>Party</th>
+                      <th>Amount</th>
+                      <th data-sort="delay">Delay <span class="sort-icon">▼</span></th>
+                      <th data-sort="strength">Str. <span class="sort-icon">▼</span></th>
+                    </tr>
+                  </thead>
+                  <tbody id="congress-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- PANEL 3: PREDICTION MARKETS -->
+            <div class="signal-panel" data-panel="prediction">
+              <div class="panel-header">
+                <span class="panel-title"><span class="dot prediction"></span> Prediction Markets</span>
+                <span class="panel-count" id="prediction-count">0</span>
+              </div>
+              <div class="panel-body">
+                <div class="prediction-list" id="prediction-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Second row of panels -->
+          <div class="panels-grid panels-grid-secondary">
+            <!-- PANEL 4: ACTIVIST -->
+            <div class="signal-panel" data-panel="activist">
+              <div class="panel-header">
+                <span class="panel-title"><span class="dot activist"></span> Activist Filings</span>
+                <span class="panel-count" id="activist-count">0</span>
+              </div>
+              <div class="panel-body">
+                <table class="data-table" id="activist-table">
+                  <thead><tr><th>Date</th><th>Ticker</th><th>Filer</th><th>Type</th><th>Own%</th><th>Str.</th></tr></thead>
+                  <tbody id="activist-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- PANEL 5: INSTITUTIONAL -->
+            <div class="signal-panel" data-panel="institutional">
+              <div class="panel-header">
+                <span class="panel-title"><span class="dot institutional"></span> Institutional Flow</span>
+                <span class="panel-count" id="institutional-count">0</span>
+              </div>
+              <div class="panel-body">
+                <table class="data-table" id="institutional-table">
+                  <thead><tr><th>Date</th><th>Ticker</th><th>Institution</th><th>Change</th><th>Value</th><th>Str.</th></tr></thead>
+                  <tbody id="institutional-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- PANEL 6: SHORT INTEREST -->
+            <div class="signal-panel" data-panel="short-interest">
+              <div class="panel-header">
+                <span class="panel-title"><span class="dot short-interest"></span> Short Interest</span>
+                <span class="panel-count" id="short-interest-count">0</span>
+              </div>
+              <div class="panel-body">
+                <table class="data-table" id="short-interest-table">
+                  <thead><tr><th>Date</th><th>Ticker</th><th>SI % Float</th><th>Change</th><th>Days Cover</th><th>Str.</th></tr></thead>
+                  <tbody id="short-interest-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- ===== ALPHA EDGE VIEW ===== -->
+      <div class="view-alpha-edge" id="view-alpha-edge" style="display:none;">
+
+        <!-- PM EXPRESSIONS — Cross-asset signal arbitrage -->
+        <section class="alpha-section alpha-pm-section" aria-label="Prediction-market expressions">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
+              Cross-Asset Expression — PM Edge Map
+            </span>
+            <span class="section-hint">Equity convergence signals routed to Polymarket / Kalshi for cheapest expression</span>
+          </div>
+          <div class="pm-expr-meta" id="pm-expr-meta" style="margin-bottom:var(--space-3);font-family:var(--font-mono);font-size:var(--text-xs);color:var(--color-text-muted);"></div>
+          <div class="pm-expr-grid" id="pm-expr-grid"><div style="color:var(--color-text-muted);padding:var(--space-6);text-align:center;font-family:var(--font-mono);font-size:var(--text-sm);">Loading prediction-market expressions...</div></div>
+        </section>
+
+        <!-- MERGER ARB BOOK — Pending M&A with rich thesis context -->
+        <section class="alpha-section alpha-arb-section" aria-label="Merger arbitrage book">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+              Merger Arb Book
+            </span>
+            <span class="section-hint">Pending public deals with full thesis context — apply your judgment</span>
+          </div>
+          <div class="arb-summary" id="arb-summary" style="margin-bottom:var(--space-3);font-family:var(--font-mono);font-size:var(--text-xs);color:var(--color-text-muted);"></div>
+          <div class="arb-grid" id="arb-grid"><div style="color:var(--color-text-muted);padding:var(--space-6);text-align:center;font-family:var(--font-mono);font-size:var(--text-sm);">Loading merger arb book...</div></div>
+        </section>
+
+        <!-- ALPHA SIGNALS FEED -->
+        <section class="alpha-section alpha-signals-section" aria-label="Alpha signals feed">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26"/></svg>
+              Alpha Signals Feed
+            </span>
+            <span class="section-hint">Sorted by signal strength</span>
+          </div>
+          <div class="alpha-signals-grid" id="alpha-signals-grid"><div style="color:var(--color-text-muted);padding:var(--space-6);text-align:center;font-family:var(--font-mono);font-size:var(--text-sm);">Loading alpha signals...</div></div>
+        </section>
+
+        <!-- COMMITTEE-TRADE NEXUS -->
+        <section class="alpha-section alpha-nexus-section" aria-label="Committee-trade nexus">
+          <div class="section-header">
+            <span class="section-label">Committee–Trade Nexus</span>
+            <span class="section-hint">Lawmakers trading in sectors they oversee</span>
+          </div>
+          <div class="signal-panel" style="max-height:none;">
+            <div class="panel-body">
+              <table class="data-table" id="nexus-table">
+                <thead>
+                  <tr>
+                    <th data-sort="committee">Committee <span class="sort-arrow">▼</span></th>
+                    <th>Lawmaker</th>
+                    <th data-sort="ticker">Ticker <span class="sort-arrow">▼</span></th>
+                    <th>Trade</th>
+                    <th>Amount</th>
+                    <th data-sort="score" class="sorted-desc">Score <span class="sort-arrow">▼</span></th>
+                    <th>Nexus Reason</th>
+                  </tr>
+                </thead>
+                <tbody id="nexus-tbody"><tr><td colspan="7" style="color:var(--color-text-muted);text-align:center;padding:var(--space-4);">Loading committee-trade nexus...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- CLUSTER BUY ALERTS -->
+        <section class="alpha-section alpha-cluster-section" aria-label="Cluster buy alerts">
+          <div class="section-header">
+            <span class="section-label">Cluster Buy Alerts</span>
+            <span class="section-hint">Multiple insiders buying within 14 days</span>
+          </div>
+          <div class="signal-panel" style="max-height:none;">
+            <div class="panel-body">
+              <table class="data-table" id="cluster-table">
+                <thead>
+                  <tr>
+                    <th data-sort="ticker">Ticker <span class="sort-arrow">▼</span></th>
+                    <th data-sort="insiders"># Insiders <span class="sort-arrow">▼</span></th>
+                    <th data-sort="value">Total Value <span class="sort-arrow">▼</span></th>
+                    <th>Window</th>
+                    <th>Mkt Cap</th>
+                    <th>Momentum</th>
+                    <th data-sort="score" class="sorted-desc">Score <span class="sort-arrow">▼</span></th>
+                  </tr>
+                </thead>
+                <tbody id="cluster-tbody"><tr><td colspan="7" style="color:var(--color-text-muted);text-align:center;padding:var(--space-4);">Loading cluster buy data...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- OBBBA TRACKER -->
+        <section class="alpha-section alpha-obbba-section" aria-label="OBBBA tracker">
+          <div class="section-header">
+            <span class="section-label">OBBBA Beneficiary Tracker</span>
+            <span class="section-hint">One Big Beautiful Bill Act winners &amp; losers</span>
+          </div>
+          <div class="alpha-obbba-grid" id="alpha-obbba-grid"><div style="color:var(--color-text-muted);padding:var(--space-6);text-align:center;font-family:var(--font-mono);font-size:var(--text-sm);">Loading OBBBA beneficiaries...</div></div>
+        </section>
+
+        <!-- FILING DELAY HEATMAP -->
+        <section class="alpha-section alpha-delay-section" aria-label="Filing delay forensics">
+          <div class="section-header">
+            <span class="section-label">Filing Delay Forensics</span>
+            <span class="section-hint">STOCK Act compliance red flags</span>
+          </div>
+          <div class="signal-panel" style="max-height:none;">
+            <div class="panel-body">
+              <table class="data-table" id="delay-table">
+                <thead>
+                  <tr>
+                    <th data-sort="ticker">Ticker <span class="sort-arrow">▼</span></th>
+                    <th>Lawmaker</th>
+                    <th>Trade Date</th>
+                    <th data-sort="delay">Delay <span class="sort-arrow">▼</span></th>
+                    <th data-sort="flag">Flag <span class="sort-arrow">▼</span></th>
+                    <th data-sort="score" class="sorted-desc">Score <span class="sort-arrow">▼</span></th>
+                    <th>Factors</th>
+                  </tr>
+                </thead>
+                <tbody id="delay-tbody"><tr><td colspan="6" style="color:var(--color-text-muted);text-align:center;padding:var(--space-4);">Loading filing delay data...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ANOMALY BOARD -->
+        <section class="alpha-section alpha-anomaly-section" aria-label="Anomaly board">
+          <div class="section-header">
+            <span class="section-label">Anomaly Board</span>
+            <span class="section-hint">Trades that don’t make sense</span>
+          </div>
+          <div class="alpha-anomaly-grid" id="alpha-anomaly-grid"><div style="color:var(--color-text-muted);padding:var(--space-6);text-align:center;font-family:var(--font-mono);font-size:var(--text-sm);">Loading anomaly detection...</div></div>
+        </section>
+
+      </div>
+
+      <!-- ===== HOLDINGS VIEW ===== -->
+      <div class="view-holdings" id="view-holdings" style="display:none;">
+        <section class="holdings-view-header">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-3px;margin-right:6px"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+              Holdings Monitor
+              <span id="holdings-view-regime" style="margin-left:12px;font-weight:400;font-size:12px;"></span>
+            </span>
+            <span class="section-hint" id="holdings-view-summary">Live intel on every open position · exit rules engine running</span>
+          </div>
+        </section>
+
+        <!-- Summary strip: totals across all holdings -->
+        <div id="holdings-view-totals" class="holdings-view-totals"></div>
+
+        <!-- The card grid — re-uses the same renderer as before -->
+        <div class="holdings-monitor-grid" id="holdings-view-grid"></div>
+
+        <!-- Empty state -->
+        <div id="holdings-view-empty" class="holdings-view-empty" style="display:none;">
+          <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" style="opacity:0.3;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <h3>No open positions</h3>
+          <p>Use the Paper Portfolio panel below to add your first trade. Once entered, positions appear here with live price, entry context, distance-to-stop/target, and exit signals.</p>
+        </div>
+
+        <!-- Slots for relocated sections — JS moves Portfolio Math, Paper Portfolio, Alpha Experiment here on load -->
+        <div id="holdings-view-sections"></div>
+      </div>
+
+      <!-- ===== BACKTEST VIEW ===== -->
+      <div class="view-backtest" id="view-backtest" style="display:none;">
+        <div style="color:var(--color-text-muted);padding:var(--space-8);text-align:center;font-family:var(--font-mono);">Loading backtest engine...</div>
+      </div>
+
+      <!-- WATCHLIST (collapsible section) -->
+      <section class="watchlist-section" id="watchlist-section" style="display:none;" aria-label="Watchlist">
+        <div class="section-header">
+          <span class="section-label">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="none" style="vertical-align: -2px; margin-right: 4px;"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            Watchlist <span class="watchlist-count" id="watchlist-count">0</span>
+          </span>
+          <button class="btn-watchlist-triggers" id="btn-watchlist-triggers">Manage Triggers</button>
+        </div>
+        <div class="watchlist-grid" id="watchlist-grid" role="list"></div>
+        <div class="watchlist-alerts" id="watchlist-alerts"></div>
+      </section>
+
+    </main>
+  </div>
+
+
+  <!-- =============================================
+       FULL DETAIL PAGE
+       ============================================= -->
+  <div class="detail-page" id="detail-page" style="display:none;">
+    <div class="detail-page-header">
+      <button class="detail-back-btn" id="detail-back-btn" aria-label="Back to dashboard">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M19 12H5M12 19l-7-7 7-7"/>
+        </svg>
+        Back
+      </button>
+      <div class="detail-page-title">
+        <span class="detail-page-ticker" id="detail-page-ticker">—</span>
+        <span class="detail-page-company" id="detail-page-company"></span>
+      </div>
+      <div class="detail-page-actions">
+        <span class="detail-page-score" id="detail-page-score">—</span>
+        <span class="detail-page-delta" id="detail-page-delta"></span>
+        <button class="watchlist-star-btn" id="detail-watchlist-btn" aria-label="Toggle watchlist">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+    <div class="detail-page-body">
+      <!-- Company overview panel — who are they, what do they do -->
+      <div id="detail-company-overview" class="company-overview-panel"></div>
+
+      <!-- Live ticker research: quote strip + financials + recent news -->
+      <div id="detail-ticker-research" class="ticker-research-panel"></div>
+
+      <div class="detail-page-chart-section">
+        <div class="signal-panel" style="max-height:none;">
+          <div class="panel-header"><span class="panel-title">Signal vs Price</span><span class="panel-subtitle" style="font-size:10px;color:var(--color-text-muted);margin-left:8px;">green solid = raw signal strength · green dashed = age-decayed · blue = stock price (right axis)</span></div>
+          <div class="detail-chart-container"><canvas id="detail-chart"></canvas></div>
+        </div>
+      </div>
+      <!-- Score breakdown panel — shows how the badge score was computed -->
+      <div id="detail-score-breakdown" class="score-breakdown-panel"></div>
+      <div class="detail-signals-grid" id="detail-page-signals"></div>
+    </div>
+  </div>
+
+  <!-- TOAST CONTAINER -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <!-- TRIGGER MODAL -->
+  <div class="modal-backdrop" id="trigger-modal-backdrop"></div>
+  <div class="modal trigger-modal" id="trigger-modal" role="dialog" aria-labelledby="trigger-modal-title" aria-modal="true" style="display:none;">
+    <div class="modal-header">
+      <h2 class="modal-title" id="trigger-modal-title">Watchlist Triggers</h2>
+      <button class="modal-close" id="trigger-modal-close" aria-label="Close">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body" id="trigger-modal-body">
+      <p class="trigger-modal-desc">Set conditions per ticker. When data refreshes and a condition is met, you'll see an alert badge.</p>
+      <div id="trigger-modal-list"></div>
+    </div>
+  </div>
+
+  <!-- ALPHA EDGE DRILL-DOWN MODAL -->
+  <div class="modal-backdrop" id="alpha-modal-backdrop"></div>
+  <div class="modal alpha-drill-modal" id="alpha-drill-modal" role="dialog" aria-labelledby="alpha-modal-title" aria-modal="true" style="display:none;">
+    <div class="modal-header">
+      <div class="alpha-modal-title-row">
+        <span class="alpha-modal-ticker" id="alpha-modal-ticker">—</span>
+        <span class="alpha-modal-company" id="alpha-modal-company"></span>
+        <span class="alpha-modal-score" id="alpha-modal-score"></span>
+      </div>
+      <button class="modal-close" id="alpha-modal-close" aria-label="Close">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body alpha-modal-body" id="alpha-modal-body"></div>
+    <div class="modal-footer">
+      <button class="alpha-modal-detail-btn" id="alpha-modal-detail-btn">View Full Detail →</button>
+    </div>
+  </div>
+
+  <!-- HOW IT WORKS MODAL -->
+  <div class="modal-backdrop" id="modal-backdrop"></div>
+  <div class="modal" id="how-modal" role="dialog" aria-labelledby="modal-title" aria-modal="true">
+    <div class="modal-header">
+      <h2 class="modal-title" id="modal-title">How Signal Convergence Works</h2>
+      <button class="modal-close" id="modal-close" aria-label="Close modal">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M18 6L6 18M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <p>Signal Convergence identifies stocks where multiple independent "smart money" signals fire simultaneously. The thesis: when an insider buys, a congressperson buys the same stock, and a prediction market prices in a favorable outcome — that's a high-conviction signal.</p>
+      <h3>Data Sources (6)</h3>
+      <ul>
+        <li><strong>Insider Trades</strong> — SEC Form 4 filings showing corporate insider buying and selling.</li>
+        <li><strong>Congressional Trades</strong> — Stock transactions by US lawmakers disclosed under the STOCK Act.</li>
+        <li><strong>Prediction Markets</strong> — Event probabilities from Polymarket, Kalshi for events affecting companies.</li>
+        <li><strong>Activist Filings</strong> — 13D/13G filings from activist investors and hedge funds.</li>
+        <li><strong>Institutional Flow</strong> — 13F quarterly holdings from major institutions. QoQ changes reveal conviction.</li>
+        <li><strong>Short Interest</strong> — Shares sold short as % of float. Rising SI = bearish pressure.</li>
+      </ul>
+      <h3>v4 Intelligence Layer</h3>
+      <p>The Intelligence view synthesizes raw data into narrative briefings, convergence theses, anomaly detection, and sector narratives — making it read like an equity research morning note.</p>
+      <h3>v5 Alpha Edge</h3>
+      <p>Five new intelligence modules: Committee–Trade Nexus (cross-referencing committee assignments with trades), Cluster Buy Detection (multiple insiders buying together), OBBBA Beneficiary Scanner (One Big Beautiful Bill Act winners), Filing Delay Forensics (suspicious STOCK Act compliance), and the Anomaly Board (trades that defy explanation).</p>
+      <h3>Disclaimer</h3>
+      <p>This tool is for informational and educational purposes only. It does not constitute financial advice.</p>
+    </div>
+  </div>
+
+  <!-- Scripts -->
+  <script src="./data.js"></script>
+  <script src="./alpha_data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

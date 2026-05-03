@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: signal-convergence
+    runtime: python
+    plan: free
+    buildCommand: ""
+    startCommand: "python3 server.py"
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+    autoDeploy: true

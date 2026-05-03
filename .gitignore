@@ -1,4 +1,12 @@
-.cache/
+# Ignore everything inside .cache/ but allow specific user-state files.
+# Note: must use .cache/* (not .cache/) so git can recurse into the directory.
+.cache/*
+.cache/**/
+!.cache/paper_trades.json
+!.cache/local_score_history.json
+!.cache/local_watchlist.json
+!.cache/local_triggers.json
+!.cache/alpaca_config.json
 __pycache__/
 *.pyc
 *.pyo

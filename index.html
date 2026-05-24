@@ -1,13 +1,16 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Signal Convergence v5 — Alpha Edge</title>
-  <meta name="description" content="Intelligence-grade dashboard: narrative briefings, convergence alerts, anomaly detection, and sector narratives from 6 independent smart-money sources.">
+  <title>Signal Convergence — powered by MassCap</title>
+  <meta name="description" content="Signal Convergence by MassCap — intelligence-grade dashboard: narrative briefings, convergence alerts, anomaly detection, and sector narratives from independent smart-money sources.">
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
+
+  <!-- MassCap brand favicon — three-node graph in indigo→violet gradient -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22g%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%236366f1%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%238b5cf6%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%227%22%20fill%3D%22url(%23g)%22%2F%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%222%22%3E%3Ccircle%20cx%3D%2210%22%20cy%3D%2216%22%20r%3D%223%22%2F%3E%3Ccircle%20cx%3D%2222%22%20cy%3D%2210%22%20r%3D%223%22%2F%3E%3Ccircle%20cx%3D%2222%22%20cy%3D%2222%22%20r%3D%223%22%2F%3E%3Cline%20x1%3D%2212.5%22%20y1%3D%2214.5%22%20x2%3D%2219.5%22%20y2%3D%2211%22%2F%3E%3Cline%20x1%3D%2212.5%22%20y1%3D%2217.5%22%20x2%3D%2219.5%22%20y2%3D%2221%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E">
 
   <!-- Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -18,8 +21,8 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 
   <!-- Styles -->
-  <link rel="stylesheet" href="./base.css">
-  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./base.css?v=20260522a">
+  <link rel="stylesheet" href="./style.css?v=20260522a">
 </head>
 <body>
   <a href="#main-content" class="sr-only">Skip to content</a>
@@ -30,19 +33,22 @@
          ============================================= -->
     <header class="dashboard-header">
       <div class="header-left">
-        <div class="logo">
-          <svg class="logo-mark" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-            <rect width="32" height="32" rx="6" fill="var(--color-surface-offset)"/>
-            <path d="M10.5 12.5C10.5 11.12 11.62 10 13 10H16C17.38 10 18.5 11.12 18.5 12.5C18.5 13.88 17.38 15 16 15H13" stroke="var(--color-primary)" stroke-width="2" stroke-linecap="round"/>
-            <path d="M13.5 15H19C20.38 15 21.5 16.12 21.5 17.5V17.5C21.5 18.88 20.38 20 19 20H16" stroke="var(--color-primary)" stroke-width="2" stroke-linecap="round"/>
-            <circle cx="12" cy="20" r="1.5" fill="var(--color-primary)" opacity="0.5"/>
-            <circle cx="22" cy="10" r="1.5" fill="var(--color-primary)" opacity="0.5"/>
-          </svg>
-          <div class="logo-text">
-            <span class="logo-title">Signal Convergence</span>
-            <span class="logo-subtitle">Alpha Edge · v5</span>
-          </div>
-        </div>
+        <!-- Brand: matches MassCap house style (Connected · Investor Outreach). -->
+        <a href="/" class="brand brand-masscap" aria-label="Signal Convergence — home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="6" cy="12" r="3" stroke="currentColor" stroke-width="2"/>
+              <circle cx="18" cy="6" r="3" stroke="currentColor" stroke-width="2"/>
+              <circle cx="18" cy="18" r="3" stroke="currentColor" stroke-width="2"/>
+              <line x1="8.5" y1="10.5" x2="15.5" y2="7" stroke="currentColor" stroke-width="2"/>
+              <line x1="8.5" y1="13.5" x2="15.5" y2="17" stroke="currentColor" stroke-width="2"/>
+            </svg>
+          </span>
+          <span class="brand-text">
+            <span class="brand-name">Signal Convergence</span>
+            <span class="brand-by">powered by MassCap</span>
+          </span>
+        </a>
       </div>
       <div class="header-center">
         <div class="view-switcher" id="view-switcher">
@@ -116,8 +122,86 @@
         </button>
       </div>
 
+      <!-- ===== DEEP-DIVE MODAL — opens when a Best Plays card is clicked ===== -->
+      <div class="dd-backdrop" id="dd-backdrop" style="display:none;"></div>
+      <div class="dd-modal" id="dd-modal" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="dd-title">
+        <div class="dd-header">
+          <div>
+            <h3 class="dd-title" id="dd-title">Deep Dive</h3>
+            <p class="dd-sub" id="dd-sub"></p>
+          </div>
+          <button class="dd-close" id="dd-close" aria-label="Close deep dive">✕</button>
+        </div>
+        <div class="dd-body" id="dd-body">
+          <div class="dd-loading">Loading analysis...</div>
+        </div>
+      </div>
+
       <!-- ===== INTELLIGENCE VIEW ===== -->
-      <div class="view-intelligence" id="view-intelligence">
+      <div class="view-intelligence intel-clean" id="view-intelligence">
+
+        <!-- ===== AUTOPILOT HERO — the live automated trader, top of the page ===== -->
+        <section class="autopilot-section" id="regime-runner-section" aria-label="Autopilot">
+          <div class="autopilot-hero" id="regime-runner-body">
+            <div class="autopilot-loading">Connecting to autopilot…</div>
+          </div>
+        </section>
+
+        <!-- WHAT CHANGED TODAY — one-line heartbeat -->
+        <div class="changed-ribbon" id="changed-ribbon" style="display:none;">
+          <div class="changed-ribbon-icon">●</div>
+          <div class="changed-ribbon-text" id="changed-ribbon-text"></div>
+          <button type="button" class="changed-ribbon-x" id="changed-ribbon-x" aria-label="Dismiss" title="Dismiss until tomorrow">✕</button>
+        </div>
+
+
+        <!-- DAILY P&L RIBBON — running performance at the top of the dashboard -->
+        <section class="pnl-ribbon" id="pnl-ribbon" aria-label="Portfolio performance" style="display:none;">
+          <div class="pnl-ribbon-inner" id="pnl-ribbon-inner"></div>
+        </section>
+
+        <!-- ANOMALY VALIDATION — backtest gate for chicanery patterns -->
+        <section class="anomaly-validation" id="anomaly-validation" aria-label="Anomaly validation">
+          <div class="av-header">
+            <div>
+              <h2 class="av-title">Pattern Validation</h2>
+              <p class="av-sub">Each chicanery pattern is back-tested against historical fires. <strong>GREEN</strong> = validated, eligible for paper auto-trade. <strong>YELLOW</strong> = partially validated, half-Kelly paper-only. <strong>RED</strong> = not validated, display-only.</p>
+            </div>
+            <button class="av-run-btn" id="av-run-btn">▶ Run all patterns</button>
+          </div>
+          <div class="av-grid" id="av-grid">
+            <div class="av-loading">Loading pattern backtests...</div>
+          </div>
+        </section>
+
+        <!-- ANOMALY DESK — Story-shaped patterns the data is telling -->
+        <section class="anomaly-desk" id="anomaly-desk" aria-label="Anomaly desk">
+          <div class="ad-header">
+            <div>
+              <h2 class="ad-title">Anomaly Desk</h2>
+              <p class="ad-sub">Stories the data is telling. Each card names names, dates, dollar amounts — patterns nobody else surfaces. <strong>Less data, more information.</strong></p>
+            </div>
+          </div>
+          <div class="ad-grid" id="ad-grid">
+            <div class="ad-loading">Scanning for anomaly patterns…</div>
+          </div>
+        </section>
+
+        <!-- TODAY'S BEST PLAYS — RETIRED 2026-05-11.
+             Replaced by the Sniper Board (top of Intelligence). The "10.0" score on
+             these cards sat right next to "#1" rank-in-list, which read as "1 out of 10"
+             and contradicted the Sniper Board's own verdict. Kept as a hidden stub so any
+             remaining JS that targets #bp-grid / #bp-header-stats doesn't throw. -->
+        <section class="best-plays-hero" id="best-plays-hero" aria-label="Today's best plays" hidden style="display:none !important;">
+          <div class="bp-header" style="display:none;">
+            <div class="bp-title-block">
+              <h2 class="bp-title">Today's Best Plays</h2>
+              <p class="bp-sub"></p>
+            </div>
+            <div class="bp-header-stats" id="bp-header-stats"></div>
+          </div>
+          <div class="bp-grid" id="bp-grid" style="display:none;"></div>
+        </section>
 
         <!-- DAILY OPEN — the hero "what to do right now" block -->
         <section class="daily-open" id="daily-open">
@@ -152,7 +236,57 @@
         </section>
 
         <!-- TODAY'S PICKS — single source of truth, plain English -->
-        <section class="todays-picks-section" id="todays-picks-section" aria-label="Today's picks">
+        <!-- PM BETS — Prediction-market positions ledger -->
+        <section class="pm-bets-section" id="pm-bets-section" aria-label="Prediction-market bets" style="display:none;">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+              PM Bets <span id="pm-bets-count" style="color:var(--color-text-muted);font-size:11px;margin-left:8px;font-weight:400;"></span>
+            </span>
+            <span class="section-hint">Binary contracts on Polymarket / Kalshi · paper-tracked separately from equity P&L</span>
+          </div>
+          <div class="pm-bets-grid" id="pm-bets-grid"></div>
+        </section>
+
+        <!-- AUTO-TRADER — signals → sized paper trades, with kill switch -->
+        <section class="auto-trader-section" id="auto-trader-section" aria-label="Auto-Trader">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              Auto-Trader
+              <span id="at-status-pill" class="at-status-pill" style="margin-left:8px"></span>
+            </span>
+            <span class="section-hint">Signals → sized paper trades · fractional Kelly with hard caps · audit-logged</span>
+          </div>
+          <div class="at-toolbar">
+            <div class="at-caps" id="at-caps"></div>
+            <div class="at-actions">
+              <button class="at-btn at-btn-secondary" id="at-btn-dryrun">Dry Run</button>
+              <button class="at-btn at-btn-primary"   id="at-btn-execute">Execute Now</button>
+              <button class="at-btn at-btn-kill"      id="at-btn-kill">Kill Switch</button>
+            </div>
+          </div>
+          <div class="at-grid">
+            <div class="at-pane">
+              <div class="at-pane-h">Proposals queue <span id="at-proposals-count" class="at-pane-h-count"></span></div>
+              <div class="at-proposals-list" id="at-proposals-list"></div>
+            </div>
+            <div class="at-pane">
+              <div class="at-pane-h">Skipped (filtered out) <span id="at-skipped-count" class="at-pane-h-count"></span></div>
+              <div class="at-skipped-list" id="at-skipped-list"></div>
+            </div>
+            <div class="at-pane">
+              <div class="at-pane-h">Recent runs · last 5</div>
+              <div class="at-runs-list" id="at-runs-list"></div>
+            </div>
+            <div class="at-pane">
+              <div class="at-pane-h">Realized edge by conviction</div>
+              <div class="at-attribution" id="at-attribution"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="todays-picks-section" id="todays-picks-section" aria-label="Today's picks" style="display:none;">
           <div class="section-header">
             <span class="section-label">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
@@ -212,7 +346,7 @@
         </section>
 
         <!-- INTELLIGENCE BRIEFING -->
-        <section class="briefing-section" id="briefing-section" aria-label="Intelligence briefing">
+        <section class="briefing-section" id="briefing-section" aria-label="Intelligence briefing" style="display:none;">
           <div class="section-header">
             <span class="section-label">Today's Context</span>
             <span class="briefing-timestamp" id="briefing-timestamp"></span>
@@ -361,17 +495,117 @@
           <div id="alpha-open-positions"></div>
         </section>
 
-        <!-- TRADE SIGNALS -->
-        <section class="trade-signals-section" id="trade-signals-section" aria-label="Trade signals">
+        <!-- SNIPER BOARD — fused conviction deck (replaces Daily Picks + Active Trade Signals) -->
+        <section class="trade-signals-section sniper-board-section" id="trade-signals-section" aria-label="Sniper Board">
           <div class="section-header">
             <span class="section-label">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-              Active Trade Signals
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+              Sniper Board
             </span>
-            <span class="section-hint" id="trade-signals-count">Loading...</span>
+            <span class="section-hint" id="trade-signals-count">Loading…</span>
           </div>
-          <div class="trade-signals-grid" id="trade-signals-grid">
-            <div style="color:var(--color-text-muted);padding:var(--space-4);font-family:var(--font-mono);font-size:12px;">Computing trade signals...</div>
+          <div id="sniper-significance" class="sniper-significance"></div>
+          <div class="sniper-board" id="sniper-board">
+            <div style="color:var(--color-text-muted);padding:var(--space-4);font-family:var(--font-mono);font-size:12px;">Fusing signals…</div>
+          </div>
+          <!-- Legacy mount point — kept hidden so any code still pointing here doesn't break -->
+          <div class="trade-signals-grid" id="trade-signals-grid" style="display:none;"></div>
+        </section>
+
+        <!-- Universal depth modal — opened by any [data-explain] element -->
+        <div id="explain-backdrop" class="sniper-confirm-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="explain-title">
+          <div class="sniper-confirm" id="explain">
+            <div class="sniper-confirm-head">
+              <div id="explain-title" class="sniper-confirm-title">Details</div>
+              <button type="button" class="sniper-confirm-x" id="explain-x" aria-label="Close">✕</button>
+            </div>
+            <div class="sniper-confirm-body" id="explain-body"></div>
+          </div>
+        </div>
+
+        <!-- Sniper confirm modal -->
+        <div id="sniper-confirm-backdrop" class="sniper-confirm-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="sniper-confirm-title">
+          <div class="sniper-confirm" id="sniper-confirm">
+            <div class="sniper-confirm-head">
+              <div id="sniper-confirm-title" class="sniper-confirm-title">Confirm trade</div>
+              <button type="button" class="sniper-confirm-x" id="sniper-confirm-cancel" aria-label="Cancel">✕</button>
+            </div>
+            <div class="sniper-confirm-body" id="sniper-confirm-body"></div>
+            <div class="sniper-confirm-foot">
+              <button type="button" class="sniper-btn sniper-btn--ghost" id="sniper-confirm-cancel2">Cancel</button>
+              <button type="button" class="sniper-btn sniper-btn--fire" id="sniper-confirm-go">Take the shot</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- WHAT TO DO WITH WHAT YOU OWN — verdicts pulled from holdings/monitor -->
+        <section class="today-holdings-section" id="today-holdings-section" aria-label="Today's holdings verdicts">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><path d="M3 3h18v18H3z"/><path d="M9 9h6v6H9z"/></svg>
+              What to do with what you own
+            </span>
+            <span class="section-hint" id="today-holdings-hint">Loading…</span>
+          </div>
+          <div class="today-holdings-list" id="today-holdings-list"></div>
+        </section>
+
+        <!-- PERFORMANCE DASHBOARD — your real-time alpha + significance scorecard -->
+        <section class="perf-dash-section" id="perf-dash-section" aria-label="Performance dashboard">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              Your Performance
+            </span>
+            <span class="section-hint" id="perf-dash-period">Loading…</span>
+          </div>
+          <div class="perf-dash-grid" id="perf-dash-grid">
+            <div style="color:var(--color-text-muted);padding:var(--space-4);font-family:var(--font-mono);font-size:12px;">Computing performance…</div>
+          </div>
+          <div class="perf-dash-honesty" id="perf-dash-honesty"></div>
+        </section>
+
+        <!-- ATTRIBUTION — where alpha is actually coming from -->
+        <section class="attrib-section" id="attrib-section" aria-label="Attribution analysis">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 4 5-5"/></svg>
+              Attribution Lab
+            </span>
+            <span class="section-hint" id="attrib-hint">Where alpha actually came from — per source, system vs manual, convergence vs single</span>
+          </div>
+          <div class="attrib-body" id="attrib-body">
+            <div class="attrib-loading">Computing attribution…</div>
+          </div>
+        </section>
+
+        <!-- (Autopilot moved to top of Intelligence view) -->
+
+        <!-- REGIME LAB — backtested trading regimes ranked side-by-side -->
+        <section class="regime-lab-section" id="regime-lab-section" aria-label="Regime backtester">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+              Regime Lab
+            </span>
+            <span class="section-hint" id="regime-lab-hint">6 candidate regimes replayed on historical signals + prices · ranked by significance + Sharpe</span>
+          </div>
+          <div class="regime-lab-body" id="regime-lab-body">
+            <div class="regime-lab-loading">Replaying signal log against historical prices…</div>
+          </div>
+        </section>
+
+        <!-- ALPHA READ — auto-generated plain-English performance analysis -->
+        <section class="alpha-read-section" id="alpha-read-section" aria-label="Alpha read">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+              Alpha Read
+            </span>
+            <span class="section-hint" id="alpha-read-asof">Auto-generated · refreshes every page load</span>
+          </div>
+          <div class="alpha-read-body" id="alpha-read-body">
+            <div class="alpha-read-loading">Reading the tape…</div>
           </div>
         </section>
 
@@ -379,9 +613,9 @@
         <div class="advanced-sections-toggle">
           <button class="btn-toggle-advanced" id="btn-toggle-advanced" aria-expanded="false">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="toggle-chevron"><polyline points="6 9 12 15 18 9"/></svg>
-            <span class="toggle-label">Show advanced analysis</span>
+            <span class="toggle-label">More analysis</span>
           </button>
-          <span class="toggle-hint">Sector narratives, convergence thesis details, smart score leaderboard</span>
+          <span class="toggle-hint">Briefing context, sector narratives, signal explorer, watchlist, leaderboard</span>
         </div>
 
         <div class="advanced-sections" id="advanced-sections" style="display:none;">
@@ -613,6 +847,22 @@
           </div>
           <div class="pm-expr-meta" id="pm-expr-meta" style="margin-bottom:var(--space-3);font-family:var(--font-mono);font-size:var(--text-xs);color:var(--color-text-muted);"></div>
           <div class="pm-expr-grid" id="pm-expr-grid"><div style="color:var(--color-text-muted);padding:var(--space-6);text-align:center;font-family:var(--font-mono);font-size:var(--text-sm);">Loading prediction-market expressions...</div></div>
+        </section>
+
+        <!-- COMMODITIES / CROSS-ASSET — CFTC COT positioning + equity confluence -->
+        <section class="alpha-section alpha-cot-section" aria-label="Commodities & cross-asset convergence">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><path d="M3 12l3-3 3 5 4-7 4 4 4-2"/></svg>
+              Commodities &amp; Cross-Asset Convergence
+            </span>
+            <span class="section-hint">CFTC commercial-hedger positioning extremes · equity-side cross-confirmation · tradable via ETFs or commodity-linked equities</span>
+          </div>
+          <div id="cot-meta" style="margin-bottom:var(--space-3);font-family:var(--font-mono);font-size:var(--text-xs);color:var(--color-text-muted);"></div>
+          <!-- Cross-asset confluences (highest-conviction multi-asset signals) -->
+          <div class="cot-confluences" id="cot-confluences"></div>
+          <!-- All COT extremes (standalone commodity signals) -->
+          <div class="cot-grid" id="cot-grid"><div style="color:var(--color-text-muted);padding:var(--space-6);text-align:center;font-family:var(--font-mono);font-size:var(--text-sm);">Loading commodity positioning data...</div></div>
         </section>
 
         <!-- MERGER ARB BOOK — Pending M&A with rich thesis context -->
@@ -895,7 +1145,7 @@
       </ul>
       <h3>v4 Intelligence Layer</h3>
       <p>The Intelligence view synthesizes raw data into narrative briefings, convergence theses, anomaly detection, and sector narratives — making it read like an equity research morning note.</p>
-      <h3>v5 Alpha Edge</h3>
+      <h3>Signal Convergence · powered by MassCap</h3>
       <p>Five new intelligence modules: Committee–Trade Nexus (cross-referencing committee assignments with trades), Cluster Buy Detection (multiple insiders buying together), OBBBA Beneficiary Scanner (One Big Beautiful Bill Act winners), Filing Delay Forensics (suspicious STOCK Act compliance), and the Anomaly Board (trades that defy explanation).</p>
       <h3>Disclaimer</h3>
       <p>This tool is for informational and educational purposes only. It does not constitute financial advice.</p>
@@ -903,8 +1153,8 @@
   </div>
 
   <!-- Scripts -->
-  <script src="./data.js"></script>
-  <script src="./alpha_data.js"></script>
-  <script src="./app.js"></script>
+  <script src="./data.js?v=20260522a"></script>
+  <script src="./alpha_data.js?v=20260522a"></script>
+  <script src="./app.js?v=20260522a"></script>
 </body>
 </html>

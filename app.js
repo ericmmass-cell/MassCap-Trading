@@ -1517,10 +1517,59 @@ updateDataStatus(dataMode);
     setTimeout(() => loadAlphaEdgeData(), 500);
   }
 
+  // Daily P&L ribbon — shows running portfolio performance at top of dashboard
+  async function renderPnlRibbon() {
+    const ribbon = document.getElementById('pnl-ribbon');
+    const inner = document.getElementById('pnl-ribbon-inner');
+    if (!ribbon || !inner) return;
+    try {
+      const portfolio = await fetchJSON(`${CGI_BIN}/api.py/paper/portfolio`);
+      const summary = portfolio.summary || {};
+      const positions = portfolio.positions || [];
+      const open = positions.filter(p => p.status === 'open');
+      const totalUnrealized = open.reduce((a, p) => a + (p.unrealizedPnl || 0), 0);
+      const totalRealized = (summary.totalRealizedPnl != null ? summary.totalRealizedPnl
+                             : (portfolio.closedTrades || []).reduce((a, t) => a + (t.pnl || 0), 0));
+      const totalPnl = totalUnrealized + totalRealized;
+      const capital = summary.startingCapital || summary.capital || 10000;
+      const totalReturn = capital > 0 ? (totalPnl / capital * 100) : 0;
+      const cls = totalPnl >= 0 ? 'pos' : 'neg';
+
+      ribbon.style.display = '';
+      inner.innerHTML = `
+        <div class="pnl-block">
+          <div class="pnl-label">Portfolio</div>
+          <div class="pnl-val ${cls}">${totalPnl >= 0 ? '+' : ''}$${Math.abs(totalPnl).toFixed(0)} <span class="pnl-pct">${totalReturn >= 0 ? '+' : ''}${totalReturn.toFixed(2)}%</span></div>
+        </div>
+        <div class="pnl-block">
+          <div class="pnl-label">Open positions</div>
+          <div class="pnl-val">${open.length} <span class="pnl-sub">unrealized ${totalUnrealized >= 0 ? '+' : ''}$${totalUnrealized.toFixed(0)}</span></div>
+        </div>
+        <div class="pnl-block">
+          <div class="pnl-label">Realized</div>
+          <div class="pnl-val ${totalRealized >= 0 ? 'pos' : 'neg'}">${totalRealized >= 0 ? '+' : ''}$${Math.abs(totalRealized).toFixed(0)}</div>
+        </div>
+        <div class="pnl-block">
+          <div class="pnl-label">Cash available</div>
+          <div class="pnl-val">$${(summary.cash || 0).toLocaleString(undefined,{maximumFractionDigits:0})}</div>
+        </div>
+      `;
+    } catch (e) {
+      ribbon.style.display = 'none';
+    }
+  }
+
   function renderAll() {
-    renderDailyOpen();           // v15: hero — ONE thing to look at first
+    renderPnlRibbon();           // top-of-page running PnL
+    renderAnomalyValidation();   // backtest gate for chicanery patterns
+    renderAnomalyDesk();         // stories the data is telling
+    loadAndRenderBestPlays();    // unified hero
+    renderDailyOpen();
     renderStatsBar();
     renderTodaysPicks();
+    renderAutoTrader();
+    wireAutoTraderButtons();
+    renderPmBets();
     // Tier 1+2+3 sniper feature pack — async
     fetchAndRenderCascadeWatch();
     fetchAndRenderShortCandidates();
@@ -2981,6 +3030,952 @@ updateDataStatus(dataMode);
   }
 
 
+  // =============================================================
+  // ANOMALY VALIDATION — backtest results panel
+  // =============================================================
+  async function renderAnomalyValidation() {
+    const grid = document.getElementById('av-grid');
+    if (!grid) return;
+    grid.innerHTML = '<div class="av-loading">Running backtests across all chicanery patterns…</div>';
+    let data;
+    try {
+      data = await fetchJSON(`${CGI_BIN}/api.py/anomaly-desk/validation`);
+    } catch (e) {
+      grid.innerHTML = '<div class="av-loading">Validation backtest failed.</div>';
+      return;
+    }
+    const patterns = data.patterns || {};
+    const entries = Object.entries(patterns);
+    if (!entries.length) { grid.innerHTML = '<div class="av-loading">No patterns to validate.</div>'; return; }
+
+    grid.innerHTML = entries.map(([key, p]) => {
+      const v = p.validation || {};
+      const grade = v.grade || 'RED';
+      const h90 = (p.horizons || {})['90d'] || {};
+      const n = h90.n || p.n || 0;
+      const wr = h90.winRate || 0;
+      const exp = h90.expectancy || 0;
+      const dd = p.avgMaxDrawdown180d || 0;
+      return `<div class="av-card grade-${grade}">
+        <div class="av-card-head">
+          <span class="av-card-pattern">${escapeHtml(key.replace(/-/g,' '))}</span>
+          <span class="av-card-grade ${grade}">${grade}</span>
+        </div>
+        <div class="av-card-stats">
+          <div class="av-card-stat"><span class="av-card-stat-l">N</span><span class="av-card-stat-v">${n}</span></div>
+          <div class="av-card-stat"><span class="av-card-stat-l">90d WR</span><span class="av-card-stat-v">${(wr*100).toFixed(0)}%</span></div>
+          <div class="av-card-stat"><span class="av-card-stat-l">Exp</span><span class="av-card-stat-v ${exp>=0?'pos':'neg'}">${(exp*100>=0?'+':'')}${(exp*100).toFixed(1)}%</span></div>
+          <div class="av-card-stat"><span class="av-card-stat-l">Max DD</span><span class="av-card-stat-v neg">${(dd*100).toFixed(0)}%</span></div>
+        </div>
+        <div class="av-card-notes">${escapeHtml(v.label || '')}</div>
+      </div>`;
+    }).join('');
+
+    // Run-all button wiring (one-time)
+    const btn = document.getElementById('av-run-btn');
+    if (btn && !btn.dataset.wired) {
+      btn.dataset.wired = '1';
+      btn.addEventListener('click', async () => {
+        btn.textContent = 'Running…';
+        btn.disabled = true;
+        await renderAnomalyValidation();
+        btn.textContent = '▶ Run all patterns';
+        btn.disabled = false;
+      });
+    }
+  }
+
+  // =============================================================
+  // ANOMALY DESK — Story-shaped patterns above Best Plays
+  // =============================================================
+  async function renderAnomalyDesk() {
+    const grid = document.getElementById('ad-grid');
+    if (!grid) return;
+    let stories = [];
+    try {
+      const res = await fetchJSON(`${CGI_BIN}/api.py/anomaly-desk?limit=12`);
+      stories = res.stories || [];
+    } catch (e) {
+      grid.innerHTML = '<div class="ad-loading">Could not load anomaly desk. Refresh to retry.</div>';
+      return;
+    }
+    if (!stories.length) {
+      grid.innerHTML = '<div class="ad-loading">No anomaly patterns above threshold right now.</div>';
+      return;
+    }
+    grid.innerHTML = stories.map(s => {
+      const v = s.validation || {};
+      const grade = v.grade || 'RED';
+      const sizing = v.sizing || (grade === 'GREEN' ? 'quarter-Kelly' : grade === 'YELLOW' ? 'eighth-Kelly' : '1% probe');
+      const validationStrip = `<div class="ad-validation-strip ${grade}"><strong>${grade}</strong> · ${escapeHtml(v.notes || 'no backtest data')} · sizing: <strong>${escapeHtml(sizing)}</strong></div>`;
+      const canTrade = s.ticker && s.ticker !== 'DEFENSE';
+      const btnClass = grade === 'GREEN' ? 'ad-trade-btn green' : grade === 'YELLOW' ? 'ad-trade-btn yellow' : 'ad-trade-btn red';
+      const tradeBtn = canTrade ? `<button class="${btnClass}" data-ad-trade data-ticker="${s.ticker}" data-pattern="${s.kind}">▶ Paper trade ${s.ticker} · ${escapeHtml(sizing)}</button>` : '';
+      return `<div class="ad-card kind-${s.kind}" data-ticker="${s.ticker || ''}" data-kind="${s.kind}" tabindex="0" role="button">
+        <div class="ad-card-head">
+          <span class="ad-card-tag">${s.kind.replace(/-/g,' ')}</span>
+          ${s.ticker && s.ticker !== 'DEFENSE' ? `<span class="ad-card-ticker">${s.ticker}</span>` : ''}
+          <span class="ad-card-score">${(+s.score).toFixed(1)}</span>
+        </div>
+        <h3 class="ad-headline">${s.headline}</h3>
+        ${validationStrip}
+        <div class="ad-story">${s.story}</div>
+        <div class="ad-implication">
+          <div class="ad-implication-label">What to do</div>
+          <div>${s.implication}</div>
+        </div>
+        ${tradeBtn}
+      </div>`;
+    }).join('');
+
+    // Click handler — open ticker drill or deep-dive when applicable
+    if (!grid.dataset.wired) {
+      grid.dataset.wired = '1';
+      grid.addEventListener('click', async (ev) => {
+        const tradeBtn = ev.target.closest('[data-ad-trade]');
+        if (tradeBtn) {
+          ev.stopPropagation();
+          const ticker = tradeBtn.dataset.ticker;
+          const pattern = tradeBtn.dataset.pattern;
+          if (!confirm(`Open paper position in ${ticker} via "${pattern}" anomaly?`)) return;
+          try {
+            const res = await fetchJSON(`${CGI_BIN}/api.py/anomaly-desk/execute`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ticker, pattern }),
+            });
+            if (res.error) {
+              if (typeof showToast === 'function') showToast(`✕ ${ticker}: ${res.error}`, 'warning');
+            } else {
+              if (typeof showToast === 'function') showToast(`✓ Opened paper trade on ${ticker} via ${pattern}`, 'success');
+              renderAutoTrader();
+              renderPnlRibbon();
+            }
+          } catch (e) {
+            if (typeof showToast === 'function') showToast(`Trade failed: ${e && e.message || e}`, 'error');
+          }
+          return;
+        }
+        const card = ev.target.closest('.ad-card');
+        if (!card) return;
+        const ticker = card.dataset.ticker;
+        const kind = card.dataset.kind;
+        const dd_kind = 'equity';  // chicanery deep-dives map to equity drill for now
+        if (ticker && ticker !== 'DEFENSE') {
+          openDeepDive(dd_kind, ticker, card.querySelector('.ad-headline')?.textContent || '', '');
+        }
+      });
+    }
+  }
+
+  // =============================================================
+  // DEEP DIVE — Best Plays expansion modal
+  // =============================================================
+  function fmtPct(v, signed) {
+    if (v == null || isNaN(v)) return '—';
+    const pct = (+v) * 100;
+    const sign = (signed && pct >= 0) ? '+' : '';
+    return `${sign}${pct.toFixed(2)}%`;
+  }
+
+  function closeDeepDive() {
+    document.getElementById('dd-backdrop').style.display = 'none';
+    document.getElementById('dd-modal').style.display = 'none';
+  }
+
+  async function openDeepDive(kind, ticker, title, subtitle, dealId) {
+    // KILL SWITCH for equity/crypto: route ticker-based deep-dives to the full
+    // detail page (Yahoo quote, financials, business description, convergence
+    // breakdown, news, chart). The legacy dd-modal showed a subset of that and
+    // the user (rightly) called it useless.
+    if (ticker && (kind === 'equity' || kind === 'crypto')) {
+      if (typeof openDetailByTicker === 'function') {
+        try { openDetailByTicker(ticker); return; } catch (_) {}
+      }
+      if (typeof openDetail === 'function') {
+        try { openDetail(ticker); return; } catch (_) {}
+      }
+    }
+    const backdrop = document.getElementById('dd-backdrop');
+    const modal    = document.getElementById('dd-modal');
+    const titleEl  = document.getElementById('dd-title');
+    const subEl    = document.getElementById('dd-sub');
+    const body     = document.getElementById('dd-body');
+    if (!modal) return;
+    titleEl.textContent = title || `${kind} · ${ticker || ''}`;
+    subEl.textContent = subtitle || '';
+    body.innerHTML = '<div class="dd-loading">Loading historical analogs + analytics…</div>';
+    backdrop.style.display = '';
+    modal.style.display = 'flex';
+
+    let data;
+    try {
+      const qs = new URLSearchParams({ kind, ticker: ticker || '' });
+      if (dealId) qs.set('dealId', dealId);
+      data = await fetchJSON(`${CGI_BIN}/api.py/best-plays/deep-dive?${qs.toString()}`);
+    } catch (e) {
+      body.innerHTML = `<div class="dd-callout danger">Failed to load: ${escapeHtml(String(e))}</div>`;
+      return;
+    }
+
+    if (data.error) {
+      body.innerHTML = `<div class="dd-callout warn">${escapeHtml(data.error)}</div>`;
+      return;
+    }
+
+    if (kind === 'commodity') body.innerHTML = renderCommodityDeepDive(data);
+    else if (kind === 'merger-arb') body.innerHTML = renderMergerArbDeepDive(data);
+    else if (kind === 'equity' || kind === 'crypto') body.innerHTML = renderEquityDeepDive(data, ticker);
+    else if (kind === 'pm-contract') body.innerHTML = renderPmDeepDive(data);
+    else body.innerHTML = `<pre style="white-space:pre-wrap">${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
+  }
+
+  function renderCommodityDeepDive(d) {
+    const sa = d.cotSignal || {};
+    const ha = d.historicalAnalog || {};
+    const horizons = ha.horizons || {};
+    const direction = d.direction || 'bullish';
+    const labelDir = direction === 'bearish' ? 'Short' : 'Long';
+
+    // Headline insight: does the historical analog AGREE with our directional call?
+    let headlineCallout = '';
+    const h30 = horizons['30d'];
+    if (h30 && h30.count) {
+      const meanPct = h30.meanReturn * 100;
+      const wr = h30.winRate;
+      const analogSaysUp = meanPct > 0;
+      const ourCallIsLong = direction === 'bullish';
+      const aligned = analogSaysUp === ourCallIsLong;
+      if (aligned) {
+        headlineCallout = `<div class="dd-callout success"><strong>Historical analog confirms.</strong> When commercials were at ~${(ha.currentPercentile||0).toFixed(0)}th percentile (n=${h30.count} prior weeks), the underlying went ${meanPct >= 0 ? 'UP' : 'DOWN'} an average of <strong>${meanPct.toFixed(1)}% over 30 days</strong> with a <strong>${(wr*100).toFixed(0)}% win rate</strong>. The "${labelDir} ${d.commodity}" thesis is consistent with the data.</div>`;
+      } else {
+        headlineCallout = `<div class="dd-callout warn"><strong>Historical analog contradicts the directional call.</strong> When commercials were at ~${(ha.currentPercentile||0).toFixed(0)}th percentile (n=${h30.count} prior weeks), the underlying went ${meanPct >= 0 ? 'UP' : 'DOWN'} an average of <strong>${meanPct.toFixed(1)}% over 30 days</strong> (${(wr*100).toFixed(0)}% win rate) — the OPPOSITE of what the "${labelDir}" framing suggests. This is common in industrial metals/ag where commercials are natural sellers (producers hedging forward production), so commercial percentile alone is not directly directional. <strong>Reconsider before acting</strong>; specs at extreme positioning is often the better contrarian tell.</div>`;
+      }
+    } else {
+      headlineCallout = `<div class="dd-callout">No historical analog data yet — refresh price cache for ${d.commodity}.</div>`;
+    }
+
+    const horizonsRows = ['30d','90d','180d','365d'].map(k => {
+      const h = horizons[k] || {};
+      if (!h.count) return `<tr><td>${k}</td><td colspan="5" style="opacity:0.5">no data</td></tr>`;
+      const cls = h.meanReturn >= 0 ? 'pos' : 'neg';
+      return `<tr>
+        <td><strong>${k}</strong></td>
+        <td>${h.count}</td>
+        <td class="${cls}">${fmtPct(h.meanReturn, true)}</td>
+        <td>${fmtPct(h.medianReturn, true)}</td>
+        <td>${(h.winRate*100).toFixed(0)}%</td>
+        <td><span class="pos">${fmtPct(h.best, true)}</span> / <span class="neg">${fmtPct(h.worst, true)}</span></td>
+      </tr>`;
+    }).join('');
+
+    const exprRows = (d.expressionMatrix || []).map(e => `<tr>
+      <td><strong>${escapeHtml(e.venue)}</strong></td>
+      <td>${escapeHtml(e.instrument)}</td>
+      <td>${escapeHtml(e.capitalRequired)}</td>
+      <td>${escapeHtml(e.leverage)}</td>
+      <td style="opacity:0.85">${escapeHtml(e.notes)}</td>
+    </tr>`).join('');
+
+    const lvl = d.entryLevels;
+    const levelsHtml = lvl ? `
+      <div class="dd-stat-row">
+        <div class="dd-stat"><div class="dd-stat-label">Current</div><div class="dd-stat-val">$${(+lvl.currentPrice).toFixed(2)}</div></div>
+        ${lvl.breakoutEntry ? `<div class="dd-stat"><div class="dd-stat-label">Breakout entry</div><div class="dd-stat-val">$${(+lvl.breakoutEntry).toFixed(2)}</div></div>` : ''}
+        ${lvl.pullbackEntry ? `<div class="dd-stat"><div class="dd-stat-label">Pullback entry</div><div class="dd-stat-val">$${(+lvl.pullbackEntry).toFixed(2)}</div></div>` : ''}
+        ${lvl.shortEntry ? `<div class="dd-stat"><div class="dd-stat-label">Short into strength</div><div class="dd-stat-val">$${(+lvl.shortEntry).toFixed(2)}</div></div>` : ''}
+        <div class="dd-stat"><div class="dd-stat-label">Stop loss</div><div class="dd-stat-val neg">$${(+lvl.stopLoss).toFixed(2)}</div></div>
+        <div class="dd-stat"><div class="dd-stat-label">Target</div><div class="dd-stat-val pos">$${(+lvl.target1).toFixed(2)}</div></div>
+        <div class="dd-stat"><div class="dd-stat-label">ATR(14)</div><div class="dd-stat-val">${(+lvl.atr14).toFixed(2)}</div></div>
+      </div>` : '<div class="dd-callout">No price data yet for entry levels.</div>';
+
+    const shortHtml = d.shortSpecific ? `
+      <div class="dd-section">
+        <h4 class="dd-section-h">Short-specific risk</h4>
+        <div class="dd-stat-row">
+          <div class="dd-stat"><div class="dd-stat-label">Squeeze risk</div><div class="dd-stat-val">${escapeHtml(d.shortSpecific.squeezeRisk||'unknown')}</div></div>
+          <div class="dd-stat"><div class="dd-stat-label">Short interest %</div><div class="dd-stat-val">${d.shortSpecific.shortInterestPctOfFloat ?? '—'}</div></div>
+          <div class="dd-stat"><div class="dd-stat-label">Days to cover</div><div class="dd-stat-val">${d.shortSpecific.daysToCover ?? '—'}</div></div>
+        </div>
+      </div>` : '';
+
+    return `
+      ${headlineCallout}
+      <div class="dd-section">
+        <h4 class="dd-section-h">Backtested historical analog · forward returns when commercials hit ~${(ha.currentPercentile||0).toFixed(0)}th percentile</h4>
+        <p style="color:var(--color-text-muted); font-size:12px; margin: 0 0 8px 0;">${ha.matches||0} prior weeks within ±${ha.tolerancePp||5}pp of current positioning. Returns measured on ${escapeHtml(ha.etfTicker||'-')}.</p>
+        <table class="dd-table">
+          <thead><tr><th>Horizon</th><th>n</th><th>Mean return</th><th>Median</th><th>Win rate</th><th>Best / worst</th></tr></thead>
+          <tbody>${horizonsRows}</tbody>
+        </table>
+      </div>
+      <div class="dd-section">
+        <h4 class="dd-section-h">Expression options</h4>
+        <table class="dd-table">
+          <thead><tr><th>Venue</th><th>Instrument</th><th>Capital required</th><th>Leverage</th><th>Notes</th></tr></thead>
+          <tbody>${exprRows}</tbody>
+        </table>
+      </div>
+      <div class="dd-section">
+        <h4 class="dd-section-h">Entry / stop / target levels (ATR-based)</h4>
+        ${levelsHtml}
+      </div>
+      ${shortHtml}
+      <div class="dd-section">
+        <h4 class="dd-section-h">Fundamental driver</h4>
+        <div class="dd-callout">${escapeHtml(d.fundamentalDriver || '')}</div>
+      </div>
+    `;
+  }
+
+  function renderMergerArbDeepDive(d) {
+    const deal = d.deal || {};
+    const target = deal.target || {};
+    const acquirer = deal.acquirer || {};
+    const reg = deal.regulatory || {};
+    const oh = deal.overhangs || {};
+    const probs = deal.completion_probability || {};
+    const fee = deal.breakup_fees || {};
+
+    const jurisHtml = (reg.jurisdictions || []).map(j => `
+      <div class="dd-juris">
+        <span class="dd-juris-name">${escapeHtml(j.name||'')}</span>
+        <span class="dd-juris-status ${(j.status||'').toLowerCase().replace(/\s+/g,'-')}">${escapeHtml(j.status||'')}</span>
+        <span class="dd-juris-note">${escapeHtml(j.note||'')}</span>
+      </div>`).join('');
+
+    const exprRows = (deal.expression_options || []).map(e => `<tr>
+      <td><strong>${escapeHtml(e.venue||'')}</strong></td>
+      <td>${escapeHtml(e.capital_required||'')}</td>
+      <td class="${(e.gross_return_pct||0) >= 0 ? 'pos':''}">${e.gross_return_pct != null ? (+e.gross_return_pct).toFixed(1)+'%' : '—'}</td>
+      <td class="${(e.irr_pct||0) >= 0 ? 'pos':''}">${e.irr_pct != null ? (+e.irr_pct).toFixed(0)+'%' : '—'}</td>
+      <td style="opacity:0.85">${escapeHtml(e.notes||'')}</td>
+    </tr>`).join('');
+
+    const ohHtml = [];
+    if (oh.activist_13d) ohHtml.push(['Activist 13D', `${oh.activist_13d.filer} @ ${oh.activist_13d.pct}% — ${oh.activist_13d.stance}`]);
+    if (oh.insider_form4_30d) ohHtml.push(['Insider Form 4 (30d)', `${oh.insider_form4_30d.count} filings · net ${oh.insider_form4_30d.net_direction} — ${oh.insider_form4_30d.note||''}`]);
+    if (oh.unusual_options) ohHtml.push(['Options skew', `P/C OI ${oh.unusual_options.put_call_oi_ratio} · IV ${oh.unusual_options.iv_30d} — ${oh.unusual_options.note||''}`]);
+    if (oh.short_interest_pct != null) ohHtml.push(['Short Interest', `${oh.short_interest_pct}% of float`]);
+
+    return `
+      <div class="dd-callout"><strong>${escapeHtml(deal.thesis_summary || '')}</strong></div>
+      <div class="dd-section">
+        <h4 class="dd-section-h">Deal terms</h4>
+        <div class="dd-stat-row">
+          <div class="dd-stat"><div class="dd-stat-label">Target last</div><div class="dd-stat-val">$${(target.last_close||0).toFixed(2)}</div></div>
+          <div class="dd-stat"><div class="dd-stat-label">Implied offer</div><div class="dd-stat-val">$${(deal.implied_offer_price||0).toFixed(2)}</div></div>
+          <div class="dd-stat"><div class="dd-stat-label">Gross spread</div><div class="dd-stat-val pos">${(deal.gross_spread_pct||0).toFixed(1)}%</div></div>
+          <div class="dd-stat"><div class="dd-stat-label">IRR</div><div class="dd-stat-val pos">${(deal.annualized_irr_pct||0).toFixed(0)}%</div></div>
+          <div class="dd-stat"><div class="dd-stat-label">Days outstanding</div><div class="dd-stat-val">${deal.days_outstanding||'—'}d</div></div>
+          <div class="dd-stat"><div class="dd-stat-label">Cons. close prob</div><div class="dd-stat-val">${probs.consensus != null ? (probs.consensus*100).toFixed(0)+'%' : '—'}</div></div>
+          <div class="dd-stat"><div class="dd-stat-label">PM close prob</div><div class="dd-stat-val">${probs.pm_implied != null ? (probs.pm_implied*100).toFixed(0)+'%' : '—'}</div></div>
+          <div class="dd-stat"><div class="dd-stat-label">Our view</div><div class="dd-stat-val pos">${probs.our_view != null ? (probs.our_view*100).toFixed(0)+'%' : '—'}</div></div>
+        </div>
+      </div>
+      <div class="dd-section">
+        <h4 class="dd-section-h">Regulatory state · risk: ${escapeHtml(reg.risk_level || '—')}${reg.second_request_issued ? ' · 2nd Request issued' : ''}</h4>
+        ${jurisHtml || '<div class="dd-callout">No filings disclosed.</div>'}
+      </div>
+      <div class="dd-section">
+        <h4 class="dd-section-h">Expression options ranked by IRR</h4>
+        <table class="dd-table">
+          <thead><tr><th>Venue</th><th>Capital required</th><th>Gross return</th><th>IRR</th><th>Notes</th></tr></thead>
+          <tbody>${exprRows}</tbody>
+        </table>
+      </div>
+      <div class="dd-section">
+        <h4 class="dd-section-h">Smart-money overlay</h4>
+        ${ohHtml.length ? ohHtml.map(([k,v]) => `<div class="dd-juris"><span class="dd-juris-name">${k}</span><span></span><span class="dd-juris-note">${escapeHtml(v)}</span></div>`).join('') : '<div class="dd-callout">No overhangs disclosed.</div>'}
+      </div>
+      <div class="dd-section">
+        <h4 class="dd-section-h">Deal protection</h4>
+        <div class="dd-juris"><span class="dd-juris-name">Breakup fees</span><span></span><span class="dd-juris-note">Target→Acquirer $${(fee.target_pays_acquirer_mm||0).toFixed(0)}M · Acquirer→Target $${(fee.acquirer_pays_target_mm||0).toFixed(0)}M${fee.reverse_termination_trigger?` · trigger: ${escapeHtml(fee.reverse_termination_trigger)}`:''}</span></div>
+        <div class="dd-juris"><span class="dd-juris-name">MAC clause</span><span></span><span class="dd-juris-note">${escapeHtml(deal.mac_clause||'—')}</span></div>
+        <div class="dd-juris"><span class="dd-juris-name">Financing</span><span></span><span class="dd-juris-note">${escapeHtml((deal.financing||{}).note||'—')}</span></div>
+      </div>
+      <div class="dd-section">
+        <h4 class="dd-section-h">Key risks</h4>
+        <ul style="font-size:12px; color:var(--color-text-muted); line-height:1.5; padding-left: 18px;">
+          ${(deal.key_risks||[]).map(r => `<li>${escapeHtml(r)}</li>`).join('')}
+        </ul>
+      </div>
+    `;
+  }
+
+  function renderEquityDeepDive(d, ticker) {
+    const sources = d.sourcesBreakdown || {};
+    const sourceRows = Object.entries(sources).map(([src, info]) => `<tr>
+      <td><strong>${escapeHtml(src)}</strong></td>
+      <td>${info.count}</td>
+      <td>${escapeHtml(info.latestDate||'')}</td>
+      <td>${(+info.maxScore).toFixed(1)}</td>
+    </tr>`).join('');
+
+    const recentSigsRows = (d.recentSignals||[]).map(s => `<tr>
+      <td>${escapeHtml(s.date||'')}</td>
+      <td>${(+(s.smartScore||s.score||0)).toFixed(1)}</td>
+      <td>${s.sourceCount||0}</td>
+      <td>${escapeHtml((s.sources||[]).join(', '))}</td>
+    </tr>`).join('');
+
+    const newsHtml = (d.recentNews||[]).slice(0,5).map(n => `<li><a href="${escapeHtml(n.url||'#')}" target="_blank" rel="noreferrer noopener" style="color:var(--color-primary);">${escapeHtml(n.title||'-')}</a><span style="color:var(--color-text-muted); margin-left:8px; font-size:11px;">${escapeHtml(n.publishedRel||n.published||'')}</span></li>`).join('');
+
+    const sd = d.shortData || {};
+    return `
+      <div class="dd-callout">Smart-money convergence on <strong>${escapeHtml(ticker)}</strong>. Click any source row to drill into who bought what and when.</div>
+      <div class="dd-section">
+        <h4 class="dd-section-h">Source breakdown · ${Object.keys(sources).length} independent confirming sources</h4>
+        <table class="dd-table">
+          <thead><tr><th>Source</th><th>Count</th><th>Latest</th><th>Max score</th></tr></thead>
+          <tbody>${sourceRows || '<tr><td colspan="4" style="opacity:0.5">no recent signals</td></tr>'}</tbody>
+        </table>
+      </div>
+      <div class="dd-section">
+        <h4 class="dd-section-h">Recent convergence signals on ${escapeHtml(ticker)}</h4>
+        <table class="dd-table">
+          <thead><tr><th>Date</th><th>Score</th><th>Sources</th><th>Source list</th></tr></thead>
+          <tbody>${recentSigsRows || '<tr><td colspan="4" style="opacity:0.5">no signals</td></tr>'}</tbody>
+        </table>
+      </div>
+      <div class="dd-section">
+        <h4 class="dd-section-h">Short-side context (counter-thesis check)</h4>
+        <div class="dd-stat-row">
+          <div class="dd-stat"><div class="dd-stat-label">Squeeze risk</div><div class="dd-stat-val">${escapeHtml(sd.squeezeRisk||'unknown')}</div></div>
+          <div class="dd-stat"><div class="dd-stat-label">Short interest %</div><div class="dd-stat-val">${sd.shortInterestPctOfFloat ?? '—'}</div></div>
+          <div class="dd-stat"><div class="dd-stat-label">Days to cover</div><div class="dd-stat-val">${sd.daysToCover ?? '—'}</div></div>
+        </div>
+      </div>
+      ${newsHtml ? `<div class="dd-section"><h4 class="dd-section-h">Recent news · what could break the thesis</h4><ul style="font-size:13px; line-height:1.6;">${newsHtml}</ul></div>` : ''}
+    `;
+  }
+
+  function renderPmDeepDive(d) {
+    const exprs = d.expressions || [];
+    if (!exprs.length) return '<div class="dd-callout">No alternative PM expressions in this theme right now.</div>';
+    return `<div class="dd-section"><h4 class="dd-section-h">Alternative PM contracts in this theme</h4>` +
+      exprs.map(e => `<div class="dd-callout"><strong>${escapeHtml(e.theme||'')}</strong> — ${escapeHtml(e.theme_description||'')}<br>${escapeHtml(e.thesis_summary||'')}</div>`).join('') +
+      `</div>`;
+  }
+
+  // =============================================================
+  // TODAY'S BEST PLAYS — Unified cross-asset hero
+  // =============================================================
+  let bestPlaysCache = { plays: [], meta: null };
+
+  async function loadAndRenderBestPlays() {
+    const grid = document.getElementById('bp-grid');
+    const stats = document.getElementById('bp-header-stats');
+    if (!grid) return;
+    try {
+      const res = await fetchJSON(`${CGI_BIN}/api.py/best-plays?limit=8`);
+      bestPlaysCache.plays = res.plays || [];
+      bestPlaysCache.meta = res.meta || null;
+    } catch (e) {
+      grid.innerHTML = '<div class="bp-empty">Could not load plays. Refresh to retry.</div>';
+      return;
+    }
+    const plays = bestPlaysCache.plays;
+    const meta = bestPlaysCache.meta || {};
+
+    if (stats) {
+      const bk = meta.byKind || {};
+      stats.innerHTML = `
+        ${bk.equity ? `<div class="bp-stat"><span class="bp-stat-label">Equity</span><span class="bp-stat-val">${bk.equity}</span></div>` : ''}
+        ${bk.commodity ? `<div class="bp-stat"><span class="bp-stat-label">Commodity</span><span class="bp-stat-val">${bk.commodity}</span></div>` : ''}
+        ${bk['pm-contract'] ? `<div class="bp-stat"><span class="bp-stat-label">PM Contract</span><span class="bp-stat-val">${bk['pm-contract']}</span></div>` : ''}
+        ${bk['merger-arb'] ? `<div class="bp-stat"><span class="bp-stat-label">Merger Arb</span><span class="bp-stat-val">${bk['merger-arb']}</span></div>` : ''}
+      `;
+    }
+
+    if (!plays.length) {
+      grid.innerHTML = '<div class="bp-empty">No actionable plays right now. Refresh to scan signals.</div>';
+      return;
+    }
+
+    grid.innerHTML = plays.map((p, i) => {
+      const sources = (p.sources || []).slice(0, 3).map(s =>
+        `<span class="bp-meta-chip">${escapeHtml(typeof s === 'string' ? s : (s.ticker || ''))}</span>`
+      ).join('');
+      const sizingChip = p.sizing && p.sizing.dollars
+        ? `<span class="bp-meta-chip"><strong>${p.sizing.pct.toFixed(1)}%</strong> · $${(+p.sizing.dollars).toLocaleString(undefined,{maximumFractionDigits:0})}</span>`
+        : (p.expectedReturn ? `<span class="bp-meta-chip">expected <strong>${(+p.expectedReturn).toFixed(1)}%</strong></span>` : '');
+
+      // Action label tailored per kind
+      let actionLabel = '▶ Paper Trade';
+      if (p.kind === 'equity')      actionLabel = '▶ Paper Trade';
+      if (p.kind === 'commodity')   actionLabel = `▶ Paper Trade (${p.ticker || 'ETF'})`;
+      if (p.kind === 'merger-arb')  actionLabel = `▶ Paper Trade (${p.ticker})`;
+      if (p.kind === 'pm-contract') actionLabel = `▶ Log PM Bet`;
+
+      const feas = p.realWorldFeasibility || {};
+      const feasBadge = feas.level
+        ? `<span class="bp-feas bp-feas-${feas.level}" title="${escapeHtml(feas.note||'')}">${feas.level === 'easy' ? '✓ tradable today' : feas.level === 'medium' ? '⚠ check liquidity' : '⚠ hard to access'}</span>`
+        : '';
+
+      // Stash play meta as JSON for click handler to extract
+      const playJson = JSON.stringify({
+        kind: p.kind, ticker: p.ticker || '',
+        title: p.title,
+        meta: p.meta || {},
+      }).replace(/"/g, '&quot;');
+
+      return `<div class="bp-card kind-${p.kind}" data-kind="${p.kind}" data-ticker="${p.ticker || ''}" data-play="${playJson}" tabindex="0" role="button" aria-label="${escapeHtml(p.title)}">
+        <span class="bp-rank">${i+1}</span>
+        <div class="bp-card-head">
+          <span class="bp-kind-pill kind-${p.kind}">${p.kind.replace('-',' ')}</span>
+          <span class="bp-score">${(+p.score).toFixed(1)}</span>
+        </div>
+        <div class="bp-card-title">${escapeHtml(p.title)}</div>
+        <div class="bp-card-thesis">${escapeHtml(p.thesis)}</div>
+        <div class="bp-meta-row">${sizingChip}${sources}${feasBadge}</div>
+        <div class="bp-footer">
+          <span class="bp-risk ${p.risk}">${p.risk} risk</span>
+          <button class="bp-action primary" data-bp-action>${actionLabel}</button>
+        </div>
+      </div>`;
+    }).join('');
+
+    // Wire click delegation once
+    if (!grid.dataset.wired) {
+      grid.dataset.wired = '1';
+      grid.addEventListener('click', (ev) => {
+        const btn = ev.target.closest('[data-bp-action]');
+        const card = ev.target.closest('.bp-card');
+        if (!card) return;
+        ev.stopPropagation();
+        let play = {};
+        try { play = JSON.parse(card.dataset.play || '{}'); } catch (_) {}
+
+        if (btn) {
+          // Action button — paper-trade per kind
+          executeBestPlay(play);
+        } else {
+          // Card body — open the deep-dive modal with full analytical depth
+          openDeepDive(play.kind, play.ticker, play.title, (play.thesis||'').slice(0,160), play?.meta?.dealId);
+        }
+      });
+      // Modal close wiring (only once)
+      const ddBackdrop = document.getElementById('dd-backdrop');
+      const ddClose = document.getElementById('dd-close');
+      if (ddClose && !ddClose.dataset.wired) {
+        ddClose.dataset.wired = '1';
+        ddClose.addEventListener('click', closeDeepDive);
+      }
+      if (ddBackdrop && !ddBackdrop.dataset.wired) {
+        ddBackdrop.dataset.wired = '1';
+        ddBackdrop.addEventListener('click', closeDeepDive);
+      }
+      document.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') {
+          const ddModal = document.getElementById('dd-modal');
+          if (ddModal && ddModal.style.display === 'flex') closeDeepDive();
+        }
+      });
+
+      grid.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          const card = ev.target.closest('.bp-card');
+          if (card) {
+            ev.preventDefault();
+            let play = {};
+            try { play = JSON.parse(card.dataset.play || '{}'); } catch (_) {}
+            executeBestPlay(play);
+          }
+        }
+      });
+    }
+  }
+
+  async function executeBestPlay(play) {
+    if (!play || !play.kind) return;
+    const kind = play.kind;
+    const ticker = play.ticker;
+
+    // Confirmation message tailored per kind
+    let confirmMsg = '';
+    if (kind === 'equity')      confirmMsg = `Open paper position in ${ticker} via auto-trader (Kelly-sized)?`;
+    if (kind === 'commodity')   confirmMsg = `Paper-buy ${ticker} (3% sizing) as commodity confluence expression?`;
+    if (kind === 'merger-arb')  confirmMsg = `Paper-buy ${ticker} (4% sizing) as merger-arb position?`;
+    if (kind === 'pm-contract') confirmMsg = `Log paper PM bet on "${(play.meta && play.meta.question || '').slice(0,70)}"?`;
+    if (!confirm(confirmMsg)) return;
+
+    try {
+      const body = { kind, ticker, actionMeta: play.meta || {} };
+      const res = await fetchJSON(`${CGI_BIN}/api.py/best-plays/execute`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+
+      if (kind === 'pm-contract') {
+        // PM bet response is different shape
+        if (res.bet) {
+          if (typeof showToast === 'function') {
+            showToast(`✓ PM bet logged: ${(res.bet.contracts||0).toFixed(0)} contracts @ ${(res.bet.price||0).toFixed(2)} for $${res.bet.stake.toFixed(2)}`, 'success');
+          }
+        } else {
+          if (typeof showToast === 'function') showToast(`✕ PM bet: ${res.error || 'failed'}`, 'warning');
+        }
+      } else {
+        const exec = (res.executed || []).length;
+        const rej  = (res.rejected || []);
+        if (exec) {
+          if (typeof showToast === 'function') showToast(`✓ Opened ${ticker}`, 'success');
+        } else if (rej.length) {
+          if (typeof showToast === 'function') showToast(`✕ ${ticker}: ${rej[0].rejectReason || rej[0].reason || 'rejected'}`, 'warning');
+        }
+      }
+      await loadAndRenderBestPlays();
+      await renderAutoTrader();
+    } catch (e) {
+      if (typeof showToast === 'function') showToast(`Execute failed: ${e && e.message || e}`, 'error');
+    }
+  }
+
+  // =============================================================
+  // PM BETS — Prediction-market positions ledger
+  // =============================================================
+  async function renderPmBets() {
+    const section = document.getElementById('pm-bets-section');
+    const grid = document.getElementById('pm-bets-grid');
+    const countEl = document.getElementById('pm-bets-count');
+    if (!section || !grid) return;
+
+    let bets = [];
+    try {
+      const res = await fetchJSON(`${CGI_BIN}/api.py/pm/bets`);
+      bets = (res && res.bets) || [];
+    } catch (e) {
+      return;
+    }
+
+    if (!bets.length) {
+      section.style.display = 'none';
+      return;
+    }
+    section.style.display = '';
+
+    const open = bets.filter(b => b.status === 'open');
+    const resolved = bets.filter(b => b.status !== 'open');
+    const totalStake = open.reduce((a, b) => a + (b.stake || 0), 0);
+    const totalPayoffIfAllWin = open.reduce((a, b) => a + (b.payoffIfWin || 0), 0);
+
+    if (countEl) countEl.textContent = `${open.length} open · $${totalStake.toFixed(0)} at stake · ${resolved.length} resolved`;
+
+    const sorted = [...open, ...resolved];
+    grid.innerHTML = sorted.map(b => {
+      const cls = b.status === 'won' ? 'resolved-win'
+                : b.status === 'lost' ? 'resolved-lose'
+                : '';
+      const enteredDate = b.enteredAt ? new Date(b.enteredAt).toLocaleDateString() : '—';
+      return `<div class="pm-bet-card ${cls}">
+        <div class="pm-bet-head">
+          <span class="pm-bet-platform">${escapeHtml(b.platform || 'Polymarket')}</span>
+          <span class="pm-bet-side ${b.side}">${escapeHtml(b.side || 'YES')}</span>
+        </div>
+        <div class="pm-bet-q">${escapeHtml(b.question || '')}</div>
+        <div class="pm-bet-stats">
+          <div><div class="pm-bet-stat-l">Price</div><div class="pm-bet-stat-v">${(+b.price).toFixed(2)}</div></div>
+          <div><div class="pm-bet-stat-l">Stake</div><div class="pm-bet-stat-v">$${(+b.stake).toFixed(0)}</div></div>
+          <div><div class="pm-bet-stat-l">If wins</div><div class="pm-bet-stat-v pos">+$${(+b.pnlIfWin).toFixed(0)}</div></div>
+          <div><div class="pm-bet-stat-l">If loses</div><div class="pm-bet-stat-v neg">$${(+b.pnlIfLose).toFixed(0)}</div></div>
+        </div>
+        <div class="pm-bet-meta">${(+b.contracts).toFixed(1)} contracts · entered ${enteredDate} · status: ${b.status}</div>
+      </div>`;
+    }).join('');
+  }
+
+  // =============================================================
+  // AUTO-TRADER — proposals queue, kill switch, attribution
+  // =============================================================
+  let autoTraderState = { config: null, proposals: [], skipped: [], runs: [], attribution: null, portfolio: null };
+
+  async function loadAutoTraderData() {
+    try {
+      const [statusRes, propRes, attribRes] = await Promise.allSettled([
+        fetchJSON(`${CGI_BIN}/api.py/auto-trader/status`),
+        fetchJSON(`${CGI_BIN}/api.py/auto-trader/proposals`),
+        fetchJSON(`${CGI_BIN}/api.py/signals/attribution`),
+      ]);
+      if (statusRes.status === 'fulfilled' && statusRes.value) {
+        autoTraderState.config = statusRes.value.config || null;
+        autoTraderState.runs = statusRes.value.recentRuns || [];
+        autoTraderState.portfolio = statusRes.value.portfolio || null;
+      }
+      if (propRes.status === 'fulfilled' && propRes.value) {
+        autoTraderState.proposals = propRes.value.proposals || [];
+        autoTraderState.skipped = propRes.value.skipped || [];
+      }
+      if (attribRes.status === 'fulfilled' && attribRes.value) {
+        autoTraderState.attribution = attribRes.value;
+      }
+    } catch (e) {
+      console.warn('auto-trader: load failed', e);
+    }
+  }
+
+  async function renderAutoTrader() {
+    await loadAutoTraderData();
+
+    const cfg = autoTraderState.config;
+    const portfolio = autoTraderState.portfolio || {};
+    const statusEl = document.getElementById('at-status-pill');
+    if (statusEl) {
+      const enabled = !!(cfg && cfg.enabled);
+      statusEl.textContent = enabled ? 'enabled' : 'disabled';
+      statusEl.className = 'at-status-pill ' + (enabled ? 'enabled' : 'disabled');
+    }
+
+    const capsEl = document.getElementById('at-caps');
+    if (capsEl && cfg) {
+      const cap = portfolio.capital || 10000;
+      const cash = portfolio.cash || 0;
+      const cashPct = cap > 0 ? (cash / cap * 100) : 0;
+      const sectorTop = (() => {
+        const exp = portfolio.sectorExposure || {};
+        const entries = Object.entries(exp).sort((a,b) => b[1]-a[1]);
+        if (!entries.length) return null;
+        const [name, dollars] = entries[0];
+        return { name, pct: cap ? (dollars/cap*100) : 0 };
+      })();
+      capsEl.innerHTML = `
+        <div class="at-cap"><span class="at-cap-label">Capital</span><span class="at-cap-val">$${cap.toLocaleString()}</span></div>
+        <div class="at-cap"><span class="at-cap-label">Cash</span><span class="at-cap-val">$${cash.toLocaleString(undefined,{maximumFractionDigits:0})} (${cashPct.toFixed(0)}%)</span></div>
+        <div class="at-cap"><span class="at-cap-label">Open</span><span class="at-cap-val ${(portfolio.openCount||0) >= cfg.maxOpenPositions ? 'warn' : ''}">${portfolio.openCount||0}/${cfg.maxOpenPositions}</span></div>
+        <div class="at-cap"><span class="at-cap-label">Max/pos</span><span class="at-cap-val">${cfg.maxPctPerPosition}%</span></div>
+        <div class="at-cap"><span class="at-cap-label">Max/sector</span><span class="at-cap-val">${cfg.maxPctPerSector}%</span></div>
+        <div class="at-cap"><span class="at-cap-label">Max deployed</span><span class="at-cap-val">${cfg.maxPctDeployed}%</span></div>
+        ${sectorTop ? `<div class="at-cap"><span class="at-cap-label">Top sector</span><span class="at-cap-val ${sectorTop.pct > cfg.maxPctPerSector*0.8 ? 'warn':''}">${sectorTop.name} ${sectorTop.pct.toFixed(0)}%</span></div>` : ''}
+      `;
+    }
+
+    // Proposals
+    const propList = document.getElementById('at-proposals-list');
+    const propCount = document.getElementById('at-proposals-count');
+    if (propList) {
+      const props = autoTraderState.proposals || [];
+      if (propCount) propCount.textContent = props.length ? `${props.length} ready` : '';
+      if (!props.length) {
+        propList.innerHTML = '<div class="at-empty">No proposals — either no fresh signals or all filtered. Check skipped pane →</div>';
+      } else {
+        propList.innerHTML = props.slice(0, 20).map(p => {
+          const conv = (p.conviction || 'standard').toLowerCase();
+          const tk = p.ticker;
+          return `<div class="at-prop" data-ticker="${tk}" tabindex="0" role="button" aria-label="Open ${tk} drill-down">
+            <div class="at-prop-row1">
+              <span class="at-prop-tk">${tk}</span>
+              <span class="at-prop-conv ${conv}">${conv.replace('-',' ')}</span>
+              <span class="at-prop-score">${(+p.score).toFixed(1)}</span>
+            </div>
+            <div class="at-prop-row2">
+              <span>$${(+p.entryPrice||0).toFixed(2)} entry</span>
+              <span class="at-prop-size">${p.sizing.pct.toFixed(2)}% · $${p.sizing.dollars.toLocaleString(undefined,{maximumFractionDigits:0})} · ${p.sizing.shares} sh</span>
+            </div>
+            <div class="at-prop-rationale">${p.sizing.rationale || ''}</div>
+            <div class="at-prop-actions">
+              <button class="at-prop-btn at-prop-btn-exec"  data-action="execute" data-ticker="${tk}">▶ Execute</button>
+              <button class="at-prop-btn at-prop-btn-skip"  data-action="skip"    data-ticker="${tk}">✕ Skip 24h</button>
+              <button class="at-prop-btn at-prop-btn-info"  data-action="details" data-ticker="${tk}">ⓘ Details</button>
+            </div>
+          </div>`;
+        }).join('');
+      }
+    }
+
+    // Skipped
+    const skipList = document.getElementById('at-skipped-list');
+    const skipCount = document.getElementById('at-skipped-count');
+    if (skipList) {
+      const skip = autoTraderState.skipped || [];
+      if (skipCount) skipCount.textContent = skip.length ? `${skip.length} filtered` : '';
+      if (!skip.length) {
+        skipList.innerHTML = '<div class="at-empty">No filtered signals.</div>';
+      } else {
+        skipList.innerHTML = skip.slice(0, 30).map(s => `<div class="at-skip"><span class="at-skip-tk">${s.ticker||'-'}</span><span class="at-skip-reason">${s.reason||'-'}</span></div>`).join('');
+      }
+    }
+
+    // Recent runs
+    const runsList = document.getElementById('at-runs-list');
+    if (runsList) {
+      const runs = autoTraderState.runs || [];
+      if (!runs.length) {
+        runsList.innerHTML = '<div class="at-empty">No runs yet. Click Dry Run or Execute Now.</div>';
+      } else {
+        runsList.innerHTML = runs.slice(0, 5).map(r => {
+          const ts = r.timestamp ? new Date(r.timestamp).toLocaleString() : '—';
+          const dry = r.dryRun ? ' (dry)' : '';
+          const tickers = (r.executed||[]).map(e => e.ticker).join(', ') || '—';
+          return `<div class="at-run">
+            <div class="at-run-time">${ts}${dry}</div>
+            <div class="at-run-stats">
+              <span class="at-run-exec">${r.executedCount||0} exec</span>
+              <span class="at-run-rej">${r.rejectedCount||0} rej</span>
+            </div>
+            <div style="font-size:10px; color:var(--color-text-muted); margin-top:2px;">${tickers}</div>
+          </div>`;
+        }).join('');
+      }
+    }
+
+    // Attribution
+    const attribEl = document.getElementById('at-attribution');
+    if (attribEl) {
+      const attr = autoTraderState.attribution;
+      if (!attr || !attr.rows || !attr.rows.length) {
+        attribEl.innerHTML = '<div class="at-attribution-empty">Need closed trades to compute realized edge. Update auto-trader.edgeByConviction with real stats once you have ≥20 closed trades per bucket.</div>';
+      } else {
+        attribEl.innerHTML = `<table>
+          <thead><tr><th>Conviction</th><th>n</th><th>WR</th><th>Avg gain</th><th>Avg loss</th><th>Exp</th></tr></thead>
+          <tbody>${attr.rows.map(r => {
+            const conv = (r.conviction || 'standard').replace('-',' ');
+            const expectancy = (r.expectancy*100).toFixed(1);
+            const expCls = r.expectancy >= 0 ? 'pos' : 'neg';
+            return `<tr>
+              <td>${conv}</td>
+              <td>${r.tradeCount}</td>
+              <td>${(r.winRate*100).toFixed(0)}%</td>
+              <td class="pos">+${(r.avgGain*100).toFixed(1)}%</td>
+              <td class="neg">${(r.avgLoss*100).toFixed(1)}%</td>
+              <td class="${expCls}">${r.expectancy >= 0 ? '+':''}${expectancy}%</td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table>`;
+      }
+    }
+  }
+
+  async function autoTraderRun(dryRun) {
+    const btn = document.getElementById(dryRun ? 'at-btn-dryrun' : 'at-btn-execute');
+    const orig = btn ? btn.textContent : '';
+    if (btn) { btn.textContent = 'Running...'; btn.disabled = true; }
+    try {
+      const res = await fetchJSON(`${CGI_BIN}/api.py/auto-trader/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dryRun: !!dryRun }),
+      });
+      const exec = (res.executed || []).length;
+      const rej  = (res.rejected || []).length;
+      if (typeof showToast === 'function') {
+        showToast(`Auto-trader ${dryRun ? '(dry)' : ''}: ${exec} executed · ${rej} rejected`, exec ? 'success' : 'info');
+      }
+      await renderAutoTrader();
+    } catch (e) {
+      console.error('auto-trader run failed', e);
+      if (typeof showToast === 'function') showToast('Auto-trader run failed: ' + (e && e.message || e), 'error');
+    } finally {
+      if (btn) { btn.textContent = orig; btn.disabled = false; }
+    }
+  }
+
+  async function autoTraderToggleKill() {
+    const cfg = autoTraderState.config;
+    if (!cfg) return;
+    const newEnabled = !cfg.enabled;
+    try {
+      await fetchJSON(`${CGI_BIN}/api.py/auto-trader/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: newEnabled }),
+      });
+      if (typeof showToast === 'function') showToast(`Auto-trader ${newEnabled ? 'enabled' : 'DISABLED (kill switch)'}`, newEnabled ? 'success' : 'warning');
+      await renderAutoTrader();
+    } catch (e) {
+      console.error('toggle failed', e);
+    }
+  }
+
+  async function autoTraderExecuteOne(ticker) {
+    if (!ticker) return;
+    if (!confirm(`Open paper position in ${ticker} now?`)) return;
+    try {
+      const res = await fetchJSON(`${CGI_BIN}/api.py/auto-trader/execute-one`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ticker }),
+      });
+      const exec = (res.executed || []).length;
+      const rej  = (res.rejected || []);
+      if (exec) {
+        if (typeof showToast === 'function') showToast(`✓ Opened ${ticker}`, 'success');
+      } else if (rej.length) {
+        const reason = rej[0].rejectReason || rej[0].reason || 'rejected';
+        if (typeof showToast === 'function') showToast(`✕ ${ticker}: ${reason}`, 'warning');
+      }
+      await renderAutoTrader();
+    } catch (e) {
+      if (typeof showToast === 'function') showToast(`Execute ${ticker} failed: ${e && e.message || e}`, 'error');
+    }
+  }
+
+  async function autoTraderSkipTicker(ticker) {
+    if (!ticker) return;
+    try {
+      await fetchJSON(`${CGI_BIN}/api.py/auto-trader/skip`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ticker, hours: 24 }),
+      });
+      if (typeof showToast === 'function') showToast(`Skipped ${ticker} for 24h`, 'info');
+      await renderAutoTrader();
+    } catch (e) {
+      if (typeof showToast === 'function') showToast(`Skip ${ticker} failed: ${e && e.message || e}`, 'error');
+    }
+  }
+
+  function openTickerDrill(ticker) {
+    // Reuse the existing alpha drill modal if present
+    if (typeof openAlphaModal === 'function') {
+      try { openAlphaModal(ticker); return; } catch (_) {}
+    }
+    // Fallback: navigate to ticker search
+    const input = document.getElementById('search-input');
+    if (input) {
+      input.value = ticker;
+      const btn = document.getElementById('search-btn');
+      if (btn) btn.click();
+    }
+  }
+
+  function wireAutoTraderButtons() {
+    const dry = document.getElementById('at-btn-dryrun');
+    const exec = document.getElementById('at-btn-execute');
+    const kill = document.getElementById('at-btn-kill');
+    if (dry && !dry.dataset.wired) { dry.dataset.wired = '1'; dry.addEventListener('click', () => autoTraderRun(true)); }
+    if (exec && !exec.dataset.wired) { exec.dataset.wired = '1'; exec.addEventListener('click', () => {
+      if (confirm('Execute the auto-trader queue into your paper portfolio?')) autoTraderRun(false);
+    }); }
+    if (kill && !kill.dataset.wired) { kill.dataset.wired = '1'; kill.addEventListener('click', autoTraderToggleKill); }
+
+    // Delegated click on the proposals list — handles card click + per-row buttons
+    const propList = document.getElementById('at-proposals-list');
+    if (propList && !propList.dataset.wired) {
+      propList.dataset.wired = '1';
+      propList.addEventListener('click', (ev) => {
+        const btn = ev.target.closest('.at-prop-btn');
+        if (btn) {
+          ev.stopPropagation();
+          const action = btn.dataset.action;
+          const ticker = btn.dataset.ticker;
+          if (action === 'execute') autoTraderExecuteOne(ticker);
+          else if (action === 'skip') autoTraderSkipTicker(ticker);
+          else if (action === 'details') openTickerDrill(ticker);
+          return;
+        }
+        const card = ev.target.closest('.at-prop');
+        if (card && card.dataset.ticker) openTickerDrill(card.dataset.ticker);
+      });
+      propList.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          const card = ev.target.closest('.at-prop');
+          if (card && card.dataset.ticker) { ev.preventDefault(); openTickerDrill(card.dataset.ticker); }
+        }
+      });
+    }
+  }
+
   async function renderTodaysPicks() {
     const grid = document.getElementById('todays-picks-grid');
     const countEl = document.getElementById('todays-picks-count');
@@ -3261,57 +4256,2158 @@ updateDataStatus(dataMode);
 
   let tradeSignalsData = null;
 
+  // Map an auto-trader proposal into the trade-signal shape the Sniper Board expects.
+  // Auto-trader has richer data (real prices, sizing, conviction) so when this
+  // pipeline returns a candidate, it goes straight into the actionable bucket.
+  function _proposalToTradeSignal(p) {
+    const entry = p.entryPrice;
+    const stop  = p.stopPrice;
+    const tgt   = p.targetPrice;
+    const stopPct   = (entry && stop)  ? ((stop - entry) / entry * 100) : 0;
+    const targetPct = (entry && tgt)   ? ((tgt  - entry) / entry * 100) : 0;
+    const rr        = (stopPct < 0)    ? Math.abs(targetPct / stopPct)  : 0;
+    return {
+      ticker: p.ticker,
+      score: p.score,
+      direction: p.direction || 'bullish',
+      sourceCount: p.sourceCount,
+      sources: p.sources || [],
+      capTier: p.capTier || 'unknown',
+      conviction: p.conviction || 'standard',
+      signalAge: p.signalAge || 0,
+      status: 'ACTIONABLE',
+      passesFilter: true,
+      _origin: 'auto-trader',
+      levels: {
+        entry: entry,
+        stopLoss: stop,
+        takeProfit: tgt,
+        stopPct: +stopPct.toFixed(1),
+        targetPct: +targetPct.toFixed(1),
+        riskRewardRatio: +rr.toFixed(2),
+      },
+      sizing: {
+        positionPct: p.sizing?.pct || 0,
+        dollarAmount: p.sizing?.dollars || 0,
+        shares: p.sizing?.shares || 0,
+      },
+      entryZone: { pctMoved: 0 },
+    };
+  }
+
   async function fetchTradeSignals() {
     try {
-      // POST live convergence data so server enriches with prices, not stale log
-      const liveSignals = convergenceData
-        .filter(c => c.sourceCount >= 2)
-        .map(c => {
-          const ss = smartScoreData?.[c.ticker] || {};
-          return {
-            ticker: c.ticker,
-            smartScore: ss.smartScore || c.score,
-            score: c.score,
-            direction: c.direction,
-            sourceCount: c.sourceCount,
-            sources: c.sources,
-            capTier: ss.capTier || c.capTier || 'unknown',
-            conviction: ss.convictionLabel || c.conviction || 'standard',
-            convictionScore: ss.convictionMult || c.srcQualityMult || 1.0,
-            rawSmartScore: ss.rawSmartScore || 0,
-          };
-        });
-
-      const data = await fetchJSON(`${CGI_BIN}/api.py/trade-signals`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ signals: liveSignals }),
-      });
-      if (data && Array.isArray(data)) {
-        tradeSignalsData = data;
-        renderTradeSignals();
+      // POST live convergence data so server enriches with prices, not stale log.
+      // Guarded against missing/empty convergenceData on first load — without this
+      // guard, fetchTradeSignals throws before the auto-trader merge runs and the
+      // Sniper Board renders empty even though auto-trader has actionable picks.
+      let liveSignals = [];
+      try {
+        const cdata = (typeof convergenceData !== 'undefined' && Array.isArray(convergenceData)) ? convergenceData : [];
+        liveSignals = cdata
+          .filter(c => c && c.sourceCount >= 2)
+          .map(c => {
+            const ss = (typeof smartScoreData !== 'undefined' && smartScoreData) ? (smartScoreData[c.ticker] || {}) : {};
+            return {
+              ticker: c.ticker,
+              smartScore: ss.smartScore || c.score,
+              score: c.score,
+              direction: c.direction,
+              sourceCount: c.sourceCount,
+              sources: c.sources,
+              capTier: ss.capTier || c.capTier || 'unknown',
+              conviction: ss.convictionLabel || c.conviction || 'standard',
+              convictionScore: ss.convictionMult || c.srcQualityMult || 1.0,
+              rawSmartScore: ss.rawSmartScore || 0,
+            };
+          });
+      } catch (innerErr) {
+        console.warn('fetchTradeSignals: convergenceData unavailable, proceeding with auto-trader only', innerErr);
+        liveSignals = [];
       }
+
+      // Fetch both pipelines in parallel. The trade-signals endpoint enriches
+      // live convergence data with prices/sizing; the auto-trader endpoint
+      // returns its own pre-filtered queue (cap-tier filter, cooldown, etc).
+      // Merge by ticker — auto-trader entries fill gaps where convergenceData
+      // hasn't propagated yet, so the Sniper Board never sits empty when the
+      // auto-trader has live opportunities.
+      const [primary, atRes] = await Promise.all([
+        fetchJSON(`${CGI_BIN}/api.py/trade-signals`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ signals: liveSignals }),
+        }).catch(() => null),
+        fetchJSON(`${CGI_BIN}/api.py/auto-trader/proposals`).catch(() => null),
+      ]);
+
+      const merged = [];
+      const seen = new Set();
+
+      // 1. Primary trade-signals first (preserves live-enriched fields)
+      if (Array.isArray(primary)) {
+        primary.forEach(s => {
+          if (!s.ticker || seen.has(s.ticker)) return;
+          seen.add(s.ticker);
+          merged.push(s);
+        });
+      }
+
+      // 2. Auto-trader proposals filling the gaps. These are already pre-filtered
+      // and price/size-ready, so they're guaranteed actionable.
+      if (atRes && Array.isArray(atRes.proposals)) {
+        atRes.proposals.forEach(p => {
+          if (!p.ticker || seen.has(p.ticker)) return;
+          seen.add(p.ticker);
+          merged.push(_proposalToTradeSignal(p));
+        });
+      }
+
+      tradeSignalsData = merged;
+      renderTradeSignals();
     } catch (e) {
       console.warn('Failed to fetch trade signals:', e);
+      // Even on a hard error, leave tradeSignalsData as [] (not null) so the
+      // Sniper Board shows the "no signals returned" state instead of "fetching…"
+      if (tradeSignalsData === null) tradeSignalsData = [];
+      try { renderTradeSignals(); } catch (_) {}
     }
   }
 
-  function renderTradeSignals() {
-    const grid = document.getElementById('trade-signals-grid');
-    const countEl = document.getElementById('trade-signals-count');
-    if (!grid) return;
+  // =============================================
+  // SNIPER BOARD — fused conviction deck
+  // =============================================
+  // Tighter sizing until we clear n=30 closed trades. Reverts to looser table afterward.
+  const SNIPER_TIGHT_SIZE = { 'CONV-3': 2.5, 'CONV-2': 1.5, 'FORENSIC': 0.75 };
+  const SNIPER_LOOSE_SIZE = { 'CONV-3': 4.5, 'CONV-2': 2.5, 'FORENSIC': 1.25 };
 
-    if (!tradeSignalsData || tradeSignalsData.length === 0) {
-      grid.innerHTML = '<div style="color:var(--color-text-muted);padding:var(--space-4);font-family:var(--font-mono);font-size:12px;">No actionable trade signals currently meet threshold criteria.</div>';
-      if (countEl) countEl.textContent = '0 signals';
+  // Pull anomaly cases keyed by ticker so we can fuse forensic overlays into trade signals.
+  function _anomalyCasesByTicker() {
+    try {
+      const cases = (typeof buildAnomalyCases === 'function') ? buildAnomalyCases() : [];
+      const m = {};
+      cases.forEach(c => { if (c && c.ticker) m[c.ticker] = c; });
+      return m;
+    } catch (e) {
+      console.warn('Sniper: anomaly fuse failed', e);
+      return {};
+    }
+  }
+
+  // Map each candidate to a tier + shenanigan score. Pure function of inputs — easy to argue with.
+  //   shenanigan = clamp( base(score×10) + cluster + nexus + delay + obbba − mixed − stale, 0..100 )
+  //   tier:
+  //     CONV-3   : score≥7.5 AND (sources≥3 OR (sources≥2 AND overlays≥2)) AND not mixed
+  //     CONV-2   : score≥5.0 AND sources≥2 AND not mixed
+  //     FORENSIC : score≥4.0 AND sources≥1 AND overlays≥1 AND not mixed
+  //     WATCH    : everything else (incl. mixed-direction)
+  function _scoreSniperCandidate(sig, anomaly) {
+    const score10 = Math.max(0, Math.min(10, Number(sig.score) || 0));
+    const base = score10 * 10;
+    const ov = (anomaly && anomaly.overlays) || {};
+    const overlays = []
+      .concat(ov.cluster ? ['cluster'] : [])
+      .concat(ov.nexus ? ['nexus'] : [])
+      .concat(ov.delay ? ['delay'] : [])
+      .concat(ov.obbba ? ['policy'] : []);
+    let bonus = 0;
+    if (ov.cluster) bonus += 6;
+    if (ov.nexus)   bonus += Math.min(8, (ov.nexusScore || 6));
+    if (ov.delay)   bonus += Math.min(6, (ov.delayScore || 4));
+    if (ov.obbba)   bonus += Math.min(5, (ov.obbbaScore || 3));
+
+    const dom = anomaly && anomaly.dominantDirection;
+    const mixed = (dom === 'mixed') || (sig.directionConflict === true);
+    const conflictPenalty = mixed ? 15 : 0;
+
+    // Stale-signal penalty — much harsher than v1. The point is to stop the
+    // system from recommending a fresh pick on the same data the Holdings tab
+    // is calling "AGING / +1 bear new". Two stages: a numeric score haircut
+    // AND a hard tier downgrade. >35d: kicked to WATCH outright.
+    const ageDays = sig.signalAge || 0;
+    const stalePenalty = ageDays > 30 ? 25
+                       : ageDays > 21 ? 15
+                       : ageDays > 14 ? 8
+                       : 0;
+    const stale  = ageDays > 21;            // soft-stale → tier drops 1
+    const veryStale = ageDays > 35;         // hard-stale → forced WATCH
+
+    let shenanigan = Math.max(0, Math.min(100, Math.round(base + bonus - conflictPenalty - stalePenalty)));
+
+    const sources = Math.max(sig.sourceCount || 0, anomaly ? (anomaly.signature?.sources?.length || 0) : 0);
+
+    let tier = 'WATCH';
+    if (!mixed && !veryStale) {
+      if (score10 >= 7.5 && (sources >= 3 || (sources >= 2 && overlays.length >= 2))) tier = 'CONV-3';
+      else if (score10 >= 5.0 && sources >= 2)                                         tier = 'CONV-2';
+      else if (score10 >= 4.0 && sources >= 1 && overlays.length >= 1)                 tier = 'FORENSIC';
+    }
+    // Soft-stale knocks tier down a notch — it's still a candidate but not "shot".
+    if (stale && tier === 'CONV-3')  tier = 'CONV-2';
+    else if (stale && tier === 'CONV-2')  tier = 'FORENSIC';
+    else if (stale && tier === 'FORENSIC') tier = 'WATCH';
+
+    return { shenanigan, tier, overlays, mixed, sources, stale, veryStale, ageDays };
+  }
+
+  // Build trade plan (entry / stop / target / size / shares / dollars) from server levels + tighter tier sizing.
+  function _sniperTradePlan(sig, tier, totalEquity) {
+    const lv = sig.levels || {};
+    const sizingTable = (window._SNIPER_SIZE_OVERRIDE === 'loose') ? SNIPER_LOOSE_SIZE : SNIPER_TIGHT_SIZE;
+    const positionPct = sizingTable[tier] || 0;
+    const equity = (totalEquity && totalEquity > 0) ? totalEquity : 10000;
+    const dollarAmount = Math.max(0, Math.round(equity * positionPct / 100));
+    const entryPrice = Number(lv.entry) || 0;
+    const shares = (entryPrice > 0 && dollarAmount > 0)
+      ? Math.max(1, Math.floor(dollarAmount / entryPrice))
+      : 0;
+    return {
+      positionPct,
+      dollarAmount,
+      shares,
+      entry: entryPrice,
+      stop: Number(lv.stopLoss) || 0,
+      target: Number(lv.takeProfit) || 0,
+      stopPct: lv.stopPct,
+      targetPct: lv.targetPct,
+      rr: lv.riskRewardRatio,
+    };
+  }
+
+  // Cache the latest paper-portfolio summary (cash, total equity, alpha) for the significance card and sizing.
+  let _sniperSummaryCache = null;
+  let _sniperReportCache = null;
+  // Backtest stats per anomaly pattern. Populated by _refreshSniperContext from
+  // /anomaly-desk/validation. Used to display "n=12, 58% WR, +13pp avg" per card.
+  let _patternStatsCache = {};
+  let _sniperHoldingsTickers = new Set(); // tickers we already own — excluded from Sniper recs
+  let _sniperPositionsCache = []; // full positions array for risk math
+  async function _refreshSniperContext() {
+    try {
+      const [pp, rep, val] = await Promise.all([
+        fetchJSON(`${CGI_BIN}/api.py/paper/portfolio`).catch(() => null),
+        fetchJSON(`${CGI_BIN}/api.py/paper/report`).catch(() => null),
+        fetchJSON(`${CGI_BIN}/api.py/anomaly-desk/validation`).catch(() => null),
+      ]);
+      if (pp && pp.summary) _sniperSummaryCache = pp.summary;
+      if (pp && Array.isArray(pp.positions)) {
+        _sniperHoldingsTickers = new Set(pp.positions.map(p => p.ticker).filter(Boolean));
+        _sniperPositionsCache = pp.positions;
+      }
+      if (rep) _sniperReportCache = rep;
+      // Flatten pattern validation into stats-per-pattern-key. Each entry: {n, wr, avg, grade}.
+      if (val && val.patterns) {
+        const stats = {};
+        Object.entries(val.patterns).forEach(([key, p]) => {
+          const fires = (p.fires || []).filter(f => f && f.returns && f.returns['90d'] != null);
+          const rets = fires.map(f => f.returns['90d']);
+          const n = rets.length;
+          stats[key] = {
+            n,
+            wr: n ? Math.round(rets.filter(r => r > 0).length / n * 100) : null,
+            avg: n ? +(rets.reduce((a, b) => a + b, 0) / n * 100).toFixed(1) : null,
+            grade: (p.grade && p.grade.label) || null,
+            tier: p.grade?.tier || null,
+          };
+        });
+        _patternStatsCache = stats;
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  // Map an overlay token (from buildAnomalyCases) to the validation pattern key(s).
+  // Returns the best-matching pattern stats, or null when no map exists.
+  function _overlayToPatternStats(overlays) {
+    if (!overlays || !overlays.length) return null;
+    const map = {
+      // overlay → ordered list of validation-pattern keys to try (most specific first)
+      cluster: ['cluster', 'committee-cluster'],
+      nexus:   ['committee-cluster', 'power-triangle', 'spousal-conflict', 'revolving-door'],
+      delay:   ['committee-late-disclosure', 'spousal-conflict'],
+      policy:  ['fara-convergence', 'court-capture'],
+    };
+    // Aggregate: for each overlay, pick its top-matching pattern's stats; combine.
+    // We average WR and sum n across patterns matched. Keep the best avg-return.
+    let best = null;
+    overlays.forEach(o => {
+      const keys = map[o] || [];
+      for (const k of keys) {
+        const s = _patternStatsCache[k];
+        if (s && s.n) {
+          if (!best || s.wr > best.wr) {
+            best = { ...s, patternKey: k };
+          }
+          break;
+        }
+      }
+    });
+    return best;
+  }
+
+  // =============================================
+  // ANOMALY EDGE — strict high-alpha anomaly ranking
+  // =============================================
+  // Goal: surface candidates where the *forensic signature* is the edge
+  // (cluster buy, committee-trade nexus, late filing, OBBBA tailwind), not just
+  // signal-source stacking. Pure convergence picks get pushed to the secondary
+  // Top 10. The pattern combination is shown explicitly on each card so the
+  // user sees the anomaly at a glance.
+  //
+  // Anomaly Alpha score components:
+  //   • Overlay multi-stack bonus       (overlays count ²  — combinations are rarer)
+  //   • Base shenanigan score
+  //   • Freshness boost                  (≤3d = +20, ≤7d = +10, >14d = penalty)
+  //   • Direction-conflict / staleness penalties (same as before)
+  //   • Cap-tier obscurity bonus already baked into shenanigan
+  function _anomalyAlphaScore(c) {
+    const overlays = c.overlays || [];
+    const overlayBonus = overlays.length * overlays.length * 8;  // 1→8, 2→32, 3→72, 4→128
+    const ageDays = c.ageDays || 0;
+    const freshBonus = ageDays <= 3 ? 20
+                     : ageDays <= 7 ? 10
+                     : ageDays <= 14 ? 0
+                     : -15;
+    const base = c.shenanigan || 0;
+    return Math.max(0, Math.min(200, base + overlayBonus + freshBonus));
+  }
+
+  function _isHighAlphaAnomaly(c) {
+    // Must have ≥1 forensic overlay AND not be mixed-direction AND not be very stale.
+    if (!c || c.mixed || c.veryStale) return false;
+    if (!c.overlays || c.overlays.length === 0) return false;
+    return true;
+  }
+
+  // Human-readable pattern label, e.g., "late filing × cluster × nexus"
+  function _anomalyPattern(c) {
+    const map = { cluster: 'cluster', nexus: 'committee nexus', delay: 'late filing', policy: 'OBBBA' };
+    return (c.overlays || []).map(o => map[o] || o).join(' × ');
+  }
+
+  function buildSniperDeck() {
+    const all = Array.isArray(tradeSignalsData) ? tradeSignalsData : [];
+    const passing = all.filter(s => s.passesFilter);
+    const anomalyMap = _anomalyCasesByTicker();
+    const equity = (_sniperSummaryCache && _sniperSummaryCache.totalEquity) || 10000;
+    const heldSet = _sniperHoldingsTickers || new Set();
+
+    const deck = passing.map(sig => {
+      const anomaly = anomalyMap[sig.ticker] || null;
+      const meta = _scoreSniperCandidate(sig, anomaly);
+      const plan = _sniperTradePlan(sig, meta.tier, equity);
+      const inBook = heldSet.has(sig.ticker);
+      return { sig, anomaly, inBook, ...meta, plan };
+    });
+
+    // Held tickers are removed from recommendation rows entirely — they live in
+    // the Holdings tab where the staleness/exit story is told. We surface them
+    // separately so the user can see "system thinks this still has signal" without
+    // the contradictory "pick of the day" framing.
+    const fresh = deck.filter(c => !c.inBook);
+    const inBookSignals = deck.filter(c => c.inBook);
+
+    // Decorate each candidate with anomaly-edge data so the renderer can use
+    // it without re-deriving. Adds anomalyAlpha, anomalyPattern, isAnomaly.
+    fresh.forEach(c => {
+      c.isAnomaly = _isHighAlphaAnomaly(c);
+      c.anomalyAlpha = c.isAnomaly ? _anomalyAlphaScore(c) : 0;
+      c.anomalyPattern = c.isAnomaly ? _anomalyPattern(c) : '';
+    });
+
+    // Group into rows
+    //   anomalyPicks — STRICT high-alpha anomalies, ranked by anomalyAlpha. The headline view.
+    //   top10        — all actionable convergence picks (incl. ones without an overlay). Secondary.
+    //   holdingFire  — mixed-direction or fully stale; documented for transparency
+    const rank = (a, b) => (b.shenanigan - a.shenanigan) || ((b.sig.score || 0) - (a.sig.score || 0));
+    const anomalyRank = (a, b) => (b.anomalyAlpha - a.anomalyAlpha)
+                                || ((b.overlays?.length || 0) - (a.overlays?.length || 0))
+                                || ((b.sig.score || 0) - (a.sig.score || 0));
+    const anomalyPicks = fresh.filter(c => c.isAnomaly).sort(anomalyRank).slice(0, 8);
+    const actionable  = fresh.filter(c => c.tier !== 'WATCH').sort(rank);
+    const top10       = actionable.slice(0, 10);
+    const takeShot    = fresh.filter(c => c.tier === 'CONV-3').sort(rank).slice(0, 5);
+    const onScope     = fresh.filter(c => c.tier === 'CONV-2' || c.tier === 'FORENSIC').sort(rank).slice(0, 8);
+    const holdingFire = fresh.filter(c => c.tier === 'WATCH').sort(rank).slice(0, 5);
+
+    return { deck, anomalyPicks, top10, takeShot, onScope, holdingFire, inBookSignals, totalEquity: equity, heldCount: heldSet.size };
+  }
+
+  function _renderSniperSignificance() {
+    const el = document.getElementById('sniper-significance');
+    if (!el) return;
+    const r = _sniperReportCache || {};
+    const s = r.summary || {};
+    const stats = r.statistics || {};
+    if (s.tradesClosed == null) { el.innerHTML = ''; return; }
+
+    const n = stats.n || s.tradesClosed || 0;
+    const cumAlpha = (s.cumulativeAlphaPP != null) ? s.cumulativeAlphaPP : null;
+    const avgAlpha = (s.avgAlphaPct != null) ? s.avgAlphaPct : null;
+    const pVal = (stats.pApprox != null) ? stats.pApprox : null;
+    const tStat = (stats.tStat != null) ? stats.tStat : null;
+    const ciLo = stats.confidence95Low;
+    const ciHi = stats.confidence95High;
+
+    let tone = 'neutral';
+    if (n >= 10 && pVal != null) {
+      tone = (pVal < 0.05) ? 'ok' : (pVal < 0.10) ? 'warn' : 'stale';
+    } else {
+      tone = 'warn'; // n<10 → directional only
+    }
+
+    const sigLabel = (n < 10)
+      ? `n=${n} — directional only (need ~30 for significance)`
+      : (pVal == null ? `n=${n}` : `n=${n} · t=${tStat?.toFixed(2)} · p≈${pVal.toFixed(2)} ${pVal < 0.05 ? '✓ significant' : '✗ not significant'}`);
+
+    const alphaStr = (cumAlpha != null && avgAlpha != null)
+      ? `<strong>${cumAlpha >= 0 ? '+' : ''}${cumAlpha.toFixed(1)}pp</strong> cum · <strong>${avgAlpha >= 0 ? '+' : ''}${avgAlpha.toFixed(2)}pp</strong> avg`
+      : '—';
+    const ciStr = (ciLo != null && ciHi != null)
+      ? `95% CI [${ciLo.toFixed(1)}, ${ciHi.toFixed(1)}]pp`
+      : '';
+
+    el.innerHTML = `
+      <div class="sniper-sig sniper-sig--${tone}">
+        <span class="sniper-sig-label">Alpha vs SPY</span>
+        <span class="sniper-sig-val">${alphaStr}</span>
+        <span class="sniper-sig-sep">·</span>
+        <span class="sniper-sig-label">Significance</span>
+        <span class="sniper-sig-val">${escapeHtml(sigLabel)}</span>
+        ${ciStr ? `<span class="sniper-sig-ci">${escapeHtml(ciStr)}</span>` : ''}
+      </div>
+    `;
+  }
+
+  // Build a one-sentence English verdict from the candidate data.
+  // Goal: when you skim a card the headline tells you what to do and why,
+  // without reading bullets. Tier and shenanigan stay visible for arguers.
+  function _sniperVerdict(c) {
+    const sig = c.sig || {};
+    const action = c.tier === 'CONV-3' ? 'Buy'
+                 : c.tier === 'CONV-2' ? 'Watch closely'
+                 : c.tier === 'FORENSIC' ? 'Watch'
+                 : c.inBook ? 'Hold context'
+                 : 'Pass';
+    const dir = sig.direction === 'bearish' ? ' (short)' : '';
+    const what = `${action} ${sig.ticker || ''}${dir}`;
+
+    // Why — pick the single strongest reason
+    const sources = c.sources || sig.sourceCount || 0;
+    const reasons = [];
+    if (sources >= 3) reasons.push(`${sources} independent sources fired`);
+    else if (sources === 2) reasons.push('two independent sources fired');
+    if ((c.overlays || []).includes('cluster')) reasons.push('insider cluster');
+    if ((c.overlays || []).includes('nexus')) reasons.push('committee nexus');
+    if ((c.overlays || []).includes('delay')) reasons.push('late filing');
+    if ((c.overlays || []).includes('policy')) reasons.push('policy beneficiary');
+    const why = reasons.length ? reasons.slice(0, 2).join(' + ') : 'single signal';
+
+    // Risk/reward
+    const rr = (c.plan && c.plan.rr) || (sig.levels && sig.levels.riskRewardRatio);
+    const rrStr = (rr && rr > 0) ? ` · R:R ${rr}x` : '';
+
+    // Confidence call
+    const ageStr = c.veryStale ? ` · STALE ${c.ageDays}d`
+                 : c.stale ? ` · aging ${c.ageDays}d`
+                 : '';
+    const conf = c.tier === 'CONV-3' ? 'high'
+               : c.tier === 'CONV-2' ? 'medium'
+               : c.tier === 'FORENSIC' ? 'speculative'
+               : 'low';
+    const confTail = c.inBook ? ' · already in book' : `${ageStr} · confidence ${conf}`;
+
+    return `${what} — ${why}${rrStr}${confTail}.`;
+  }
+
+  function _renderSniperCard(c, isShot) {
+    const sig = c.sig || {};
+    const an = c.anomaly || {};
+    const plan = c.plan || {};
+    const dirArrow = sig.direction === 'bullish' ? '↑' : sig.direction === 'bearish' ? '↓' : '◇';
+    const dirCls   = sig.direction === 'bullish' ? 'long' : sig.direction === 'bearish' ? 'short' : 'neutral';
+    const tier     = c.tier || 'WATCH';
+
+    const why = [];
+    if ((sig.sourceCount || 0) >= 3) why.push(`${sig.sourceCount} independent sources fired`);
+    else if ((sig.sourceCount || 0) === 2) why.push('Dual-source convergence');
+    if (an.overlays?.cluster) why.push('Insider cluster buy detected');
+    if (an.overlays?.nexus && (an.overlays.nexusScore || 0) >= 7) why.push('High committee–trade nexus');
+    if (an.overlays?.delay && (an.overlays.delayScore || 0) >= 6) why.push('Late filing red flag');
+    if (an.overlays?.obbba) why.push('OBBBA policy beneficiary');
+    if (sig.signalAge != null) why.push(`Signal age ${sig.signalAge}d`);
+
+    const overlayChips = (c.overlays || []).map(o => `<span class="sniper-chip sniper-chip--overlay">${escapeHtml(o)}</span>`).join('');
+    const sourceChips  = (sig.sources || []).map(s => `<span class="sniper-chip">${escapeHtml(s)}</span>`).join('');
+
+    const rrStr = (plan.rr && plan.rr > 0) ? `${plan.rr}x` : '—';
+    const rrCls = (plan.rr >= 1.5) ? 'good' : (plan.rr >= 1.0) ? 'ok' : 'bad';
+
+    // In-book and stale tickers should not present a "Take the shot" button —
+    // the user already owns it (manage in Holdings) or signal is too old.
+    const lockedFromShot = c.inBook || c.stale || c.veryStale;
+    const fireBtn = isShot && !lockedFromShot
+      ? `<button type="button" class="sniper-btn sniper-btn--fire" data-sniper-action="confirm" data-ticker="${escapeHtml(sig.ticker || '')}">Take the shot →</button>`
+      : c.inBook
+        ? `<button type="button" class="sniper-btn sniper-btn--ghost" data-sniper-action="goto-holdings" data-ticker="${escapeHtml(sig.ticker || '')}">Manage in Holdings →</button>`
+        : `<button type="button" class="sniper-btn sniper-btn--ghost" data-sniper-action="watch" data-ticker="${escapeHtml(sig.ticker || '')}">Watch</button>`;
+
+    // Status flags shown in card header — keeps messaging consistent with Holdings.
+    const flags = [];
+    if (c.inBook)    flags.push('<span class="sniper-flag sniper-flag--inbook">In book</span>');
+    if (c.veryStale) flags.push(`<span class="sniper-flag sniper-flag--stale">Stale ${c.ageDays}d</span>`);
+    else if (c.stale) flags.push(`<span class="sniper-flag sniper-flag--aging">Aging ${c.ageDays}d</span>`);
+
+    return `
+      <article class="sniper-card sniper-card--${dirCls} sniper-card--${tier.toLowerCase().replace('-','')} ${c.inBook ? 'sniper-card--inbook' : ''} ${c.stale || c.veryStale ? 'sniper-card--stale' : ''}" data-ticker="${escapeHtml(sig.ticker || '')}">
+        <header class="sniper-card-head">
+          <div class="sniper-id">
+            <span class="sniper-ticker">${escapeHtml(sig.ticker || '')}</span>
+            <span class="sniper-dir sniper-dir--${dirCls}">${dirArrow} ${escapeHtml((sig.direction || 'neutral').toUpperCase())}</span>
+            <span class="sniper-tier sniper-tier--${tier.toLowerCase().replace('-','')}">${escapeHtml(tier)}</span>
+            ${flags.join('')}
+          </div>
+          <button type="button" class="sniper-shen sniper-shen--btn" data-explain="shenanigan" data-explain-ctx='${escapeHtml(JSON.stringify({ ticker: sig.ticker || '' }))}' title="How was this score built? Click for the math.">
+            <span class="sniper-shen-num">${c.shenanigan}</span>
+            <span class="sniper-shen-label">shenanigan ?</span>
+          </button>
+        </header>
+
+        <p class="sniper-verdict sniper-verdict--${(c.tier || 'watch').toLowerCase().replace('-','')}">${escapeHtml(_sniperVerdict(c))}</p>
+
+        <ul class="sniper-why">${why.slice(0,3).map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul>
+
+        <div class="sniper-chips">${sourceChips}${overlayChips}</div>
+
+        <div class="sniper-plan">
+          <div class="sniper-plan-row"><span class="lbl">Entry</span><span class="val">$${(plan.entry || 0).toFixed(2)}</span></div>
+          <div class="sniper-plan-row"><span class="lbl">Stop</span><span class="val bear">$${(plan.stop || 0).toFixed(2)} <em>(${plan.stopPct || 0}%)</em></span></div>
+          <div class="sniper-plan-row"><span class="lbl">Target</span><span class="val bull">$${(plan.target || 0).toFixed(2)} <em>(+${plan.targetPct || 0}%)</em></span></div>
+          <div class="sniper-plan-row"><span class="lbl">R:R</span><span class="val rr-${rrCls}">${rrStr}</span></div>
+          <div class="sniper-plan-row sniper-plan-size"><span class="lbl">Size</span><span class="val">${plan.positionPct}% · $${(plan.dollarAmount || 0).toLocaleString()} · ${plan.shares} sh</span></div>
+        </div>
+
+        <footer class="sniper-card-foot">${fireBtn}</footer>
+      </article>
+    `;
+  }
+
+  function renderSniperBoard() {
+    const board = document.getElementById('sniper-board');
+    const countEl = document.getElementById('trade-signals-count');
+    if (!board) return;
+    _renderSniperSignificance();
+
+    // Honest empty-state: tell the user *why* it's empty, not a vague "loading…"
+    if (tradeSignalsData === null) {
+      board.innerHTML = '<div class="sniper-empty">Fetching convergence feed… (if this persists &gt;10s, check the network tab — the /trade-signals endpoint may not be responding)</div>';
+      if (countEl) countEl.textContent = '—';
+      return;
+    }
+    if (!Array.isArray(tradeSignalsData) || tradeSignalsData.length === 0) {
+      board.innerHTML = '<div class="sniper-empty">No trade signals returned by the server. The signal log may be empty — try the auto-trader proposals view or refresh price data.</div>';
+      if (countEl) countEl.textContent = '0';
       return;
     }
 
-    const passing = tradeSignalsData.filter(s => s.passesFilter);
-    const filtered = tradeSignalsData.filter(s => !s.passesFilter);
-    if (countEl) countEl.textContent = `${passing.length} actionable · ${filtered.length} filtered`;
+    const { anomalyPicks, top10, takeShot, onScope, holdingFire, inBookSignals, heldCount } = buildSniperDeck();
 
-    grid.innerHTML = [...passing, ...filtered].map(sig => {
+    // If we have raw signals but none pass the actionable filter, surface that
+    // distinctly — explain rather than mislead.
+    if (top10.length === 0 && inBookSignals.length === 0 && holdingFire.length === 0) {
+      const filteredOut = tradeSignalsData.filter(s => !s.passesFilter);
+      const reasonCounts = {};
+      filteredOut.forEach(s => {
+        const r = (s.filterReason || 'unknown').replace(/\d+(\.\d+)?/g, '#');
+        reasonCounts[r] = (reasonCounts[r] || 0) + 1;
+      });
+      const topReasons = Object.entries(reasonCounts)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 4)
+        .map(([r, n]) => `<li><strong>${n}</strong> · ${escapeHtml(r)}</li>`)
+        .join('');
+      board.innerHTML = `
+        <section class="sniper-row">
+          <header class="sniper-row-head">
+            <h3 class="sniper-row-title">Top 10 today</h3>
+            <span class="sniper-row-hint">No actionable convergence right now.</span>
+          </header>
+          <div class="sniper-empty-deep">
+            <p>${tradeSignalsData.length} signal${tradeSignalsData.length === 1 ? '' : 's'} in the log, but none meet the actionable threshold today. Most common reasons:</p>
+            <ul class="sniper-empty-reasons">${topReasons || '<li>(no filter reasons reported)</li>'}</ul>
+            <p class="sniper-empty-hint">Loosen the filter via the auto-trader config, wait for fresh signals, or check <code>More analysis ↓</code> for raw feed context.</p>
+          </div>
+        </section>
+      `;
+      if (countEl) countEl.textContent = `0 actionable · ${filteredOut.length} filtered`;
+      return;
+    }
+
+    if (countEl) {
+      const heldNote = (inBookSignals && inBookSignals.length)
+        ? ` · ${inBookSignals.length} in book`
+        : '';
+      const anomNote = anomalyPicks.length ? `${anomalyPicks.length} ANOMALY EDGE` : 'no anomalies';
+      countEl.textContent = `${anomNote} · ${top10.length} convergence picks${heldNote}`;
+    }
+
+    // Top-10 cards: enable "take the shot" affordance on every CONV-3 card so
+    // the user can act directly from the unified ranked list (not just the old
+    // first row). Lower-tier cards still get the "Watch" button.
+    const renderTop10Card = (c) => _renderSniperCard(c, c.tier === 'CONV-3');
+
+    const rowHtml = (title, hint, cards, isShotRow, extraClass = '') => `
+      <section class="sniper-row sniper-row--${isShotRow ? 'shot' : 'scope'} ${extraClass}">
+        <header class="sniper-row-head">
+          <h3 class="sniper-row-title">${escapeHtml(title)}</h3>
+          <span class="sniper-row-hint">${escapeHtml(hint)}</span>
+        </header>
+        <div class="sniper-row-cards">${cards.length ? cards.map(c => _renderSniperCard(c, isShotRow)).join('') : `<div class="sniper-empty">No cards.</div>`}</div>
+      </section>
+    `;
+
+    // ANOMALY EDGE — minimal card. Headline = "Buy LECO at $187 · 1.8x R:R · 2.5%".
+    // Then a single line of backtest evidence. Then a single action button. That's it.
+    const renderAnomalyCard = (c, idx) => {
+      const sig = c.sig || {};
+      const plan = c.plan || {};
+      const verb = sig.direction === 'bearish' ? 'Short' : 'Buy';
+      const action = c.tier === 'CONV-3' && !c.inBook;
+
+      const stats = _overlayToPatternStats(c.overlays);
+      const backtestLine = stats && stats.n
+        ? `<span class="ae-stat ae-stat--n">n=${stats.n}</span>
+           <span class="ae-stat ${stats.wr >= 60 ? 'ae-stat--good' : stats.wr >= 50 ? 'ae-stat--ok' : 'ae-stat--bad'}">${stats.wr}% WR</span>
+           <span class="ae-stat ${stats.avg >= 0 ? 'ae-stat--good' : 'ae-stat--bad'}">${stats.avg >= 0 ? '+' : ''}${stats.avg}pp avg 90d</span>
+           ${stats.grade ? `<span class="ae-stat ae-stat--grade">${escapeHtml(stats.grade)}</span>` : ''}`
+        : `<span class="ae-stat ae-stat--unproven">unproven · no backtest match</span>`;
+
+      const rrCls = (plan.rr >= 1.5) ? 'good' : (plan.rr >= 1.0) ? 'ok' : 'bad';
+      const rrStr = (plan.rr && plan.rr > 0) ? `${plan.rr}x R:R` : '—';
+      const sizeStr = `${plan.positionPct}% · $${(plan.dollarAmount || 0).toLocaleString()}`;
+
+      const btn = action
+        ? `<button type="button" class="sniper-btn sniper-btn--fire" data-sniper-action="confirm" data-ticker="${escapeHtml(sig.ticker || '')}">Take the shot →</button>`
+        : c.inBook
+          ? `<span class="ae-status ae-status--inbook">Already in book</span>`
+          : `<button type="button" class="sniper-btn sniper-btn--ghost" data-sniper-action="watch" data-ticker="${escapeHtml(sig.ticker || '')}">Watch</button>`;
+
+      const dirCls = sig.direction === 'bearish' ? 'short' : 'long';
+      return `
+        <article class="sniper-card ae-card ae-card--${dirCls}" data-ticker="${escapeHtml(sig.ticker || '')}">
+          <span class="sniper-rank sniper-rank--anomaly">#${idx + 1}</span>
+          <div class="ae-headline">
+            <span class="ae-verb ae-verb--${dirCls}">${verb}</span>
+            <span class="ae-ticker">${escapeHtml(sig.ticker || '')}</span>
+            <span class="ae-at">at <strong>$${(plan.entry || 0).toFixed(2)}</strong></span>
+          </div>
+          <div class="ae-pattern">${escapeHtml(c.anomalyPattern || '—')}<span class="ae-pattern-meta">${(c.overlays || []).length}× · ${c.ageDays}d old</span></div>
+          <div class="ae-backtest">${backtestLine}</div>
+          <div class="ae-plan">
+            <span class="ae-plan-cell"><span class="ae-plan-l">Stop</span><span class="ae-plan-v bear">$${(plan.stop || 0).toFixed(2)}</span></span>
+            <span class="ae-plan-cell"><span class="ae-plan-l">Target</span><span class="ae-plan-v bull">$${(plan.target || 0).toFixed(2)}</span></span>
+            <span class="ae-plan-cell"><span class="ae-plan-l">R:R</span><span class="ae-plan-v ae-rr-${rrCls}">${rrStr}</span></span>
+            <span class="ae-plan-cell"><span class="ae-plan-l">Size</span><span class="ae-plan-v">${sizeStr}</span></span>
+          </div>
+          <div class="ae-foot">${btn}</div>
+        </article>
+      `;
+    };
+
+    const anomalyHtml = anomalyPicks.length
+      ? `
+        <section class="sniper-row sniper-row--shot sniper-row--anomaly">
+          <header class="sniper-row-head">
+            <h3 class="sniper-row-title">⚡ Anomaly Edge</h3>
+            <span class="sniper-row-hint">Strict alpha-anomaly filter: <strong>forensic overlay required</strong> · ranked by anomaly rarity + freshness</span>
+          </header>
+          <div class="sniper-row-cards sniper-row-cards--ranked">${anomalyPicks.map((c, i) => renderAnomalyCard(c, i)).join('')}</div>
+        </section>
+      `
+      : `
+        <section class="sniper-row sniper-row--anomaly sniper-row--empty">
+          <header class="sniper-row-head">
+            <h3 class="sniper-row-title">⚡ Anomaly Edge</h3>
+            <span class="sniper-row-hint">No forensic-overlay anomalies fresh today — falling back to convergence picks below.</span>
+          </header>
+        </section>
+      `;
+
+    // Convergence picks — collapsed by default. These are signal-stacking picks
+    // without a forensic-overlay anomaly, so the user sees them only on demand.
+    const top10Html = top10.length
+      ? `
+        <details class="sniper-more sniper-more--convergence">
+          <summary class="sniper-more-summary">Show ${top10.length} convergence pick${top10.length === 1 ? '' : 's'} (signal-stacking only — no forensic anomaly)</summary>
+          <div class="sniper-row-cards sniper-row-cards--ranked">${top10.map((c, i) => {
+            const rankBadge = `<span class="sniper-rank">#${i + 1}</span>`;
+            const cardHtml = renderTop10Card(c);
+            return cardHtml.replace(/(<article[^>]*>)/, `$1${rankBadge}`);
+          }).join('')}</div>
+        </details>
+      `
+      : '';
+
+    // "Already in book" — signals on tickers you own. Lives below Top 10 so it doesn't compete.
+    const inBookHtml = (inBookSignals && inBookSignals.length)
+      ? `
+        <section class="sniper-row sniper-row--scope sniper-row--inbook">
+          <header class="sniper-row-head">
+            <h3 class="sniper-row-title">Already in your book</h3>
+            <span class="sniper-row-hint">Active signals on tickers you own — see Holdings for exit verdicts</span>
+          </header>
+          <div class="sniper-row-cards">${inBookSignals.slice(0,8).map(c => _renderSniperCard(c, false)).join('')}</div>
+        </section>
+      `
+      : '';
+
+    // "Holding fire" — mixed-direction or stale candidates kept for transparency.
+    // Hidden by default behind a small toggle so it doesn't bury the Top 10.
+    const holdingHtml = holdingFire.length
+      ? `
+        <details class="sniper-more">
+          <summary class="sniper-more-summary">Show ${holdingFire.length} candidate${holdingFire.length === 1 ? '' : 's'} on hold — mixed-direction or aging signals</summary>
+          <div class="sniper-row-cards">${holdingFire.map(c => _renderSniperCard(c, false)).join('')}</div>
+        </details>
+      `
+      : '';
+
+    board.innerHTML = `
+      ${anomalyHtml}
+      ${top10Html}
+      ${inBookHtml}
+      ${holdingHtml}
+    `;
+  }
+
+  // Confirmation modal — opens with full math, single click fires _paperEnter.
+  function _openSniperConfirm(ticker) {
+    const deck = buildSniperDeck();
+    const c = deck.deck.find(x => x.sig && x.sig.ticker === ticker);
+    if (!c) { showToast(`No card found for ${ticker}`, 'error'); return; }
+
+    const body = document.getElementById('sniper-confirm-body');
+    const titleEl = document.getElementById('sniper-confirm-title');
+    const bd = document.getElementById('sniper-confirm-backdrop');
+    const goBtn = document.getElementById('sniper-confirm-go');
+    if (!body || !bd || !goBtn || !titleEl) return;
+
+    const sig = c.sig, plan = c.plan, an = c.anomaly || {};
+    titleEl.textContent = `Confirm: ${sig.direction === 'bullish' ? 'LONG' : sig.direction === 'bearish' ? 'SHORT' : '—'} ${sig.ticker}`;
+
+    const why = [];
+    if ((sig.sourceCount || 0) >= 3) why.push(`${sig.sourceCount} independent sources fired`);
+    else if ((sig.sourceCount || 0) === 2) why.push('Dual-source convergence');
+    if (an.overlays?.cluster) why.push('Insider cluster buy detected');
+    if (an.overlays?.nexus && (an.overlays.nexusScore || 0) >= 7) why.push('High committee–trade nexus');
+    if (an.overlays?.delay && (an.overlays.delayScore || 0) >= 6) why.push('Late filing red flag');
+    if (an.overlays?.obbba) why.push('OBBBA policy beneficiary');
+
+    body.innerHTML = `
+      <div class="sniper-confirm-grid">
+        <div class="sc-cell"><div class="sc-l">Tier</div><div class="sc-v">${escapeHtml(c.tier)}</div></div>
+        <div class="sc-cell"><div class="sc-l">Shenanigan</div><div class="sc-v">${c.shenanigan} / 100</div></div>
+        <div class="sc-cell"><div class="sc-l">Sources</div><div class="sc-v">${c.sources}</div></div>
+        <div class="sc-cell"><div class="sc-l">Overlays</div><div class="sc-v">${(c.overlays || []).map(escapeHtml).join(', ') || '—'}</div></div>
+      </div>
+      <ul class="sniper-confirm-why">${why.slice(0,4).map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul>
+      <div class="sniper-confirm-plan">
+        <div class="sc-row"><span class="sc-l">Entry</span><span class="sc-v">$${(plan.entry || 0).toFixed(2)}</span></div>
+        <div class="sc-row"><span class="sc-l">Stop</span><span class="sc-v bear">$${(plan.stop || 0).toFixed(2)} (${plan.stopPct || 0}%)</span></div>
+        <div class="sc-row"><span class="sc-l">Target</span><span class="sc-v bull">$${(plan.target || 0).toFixed(2)} (+${plan.targetPct || 0}%)</span></div>
+        <div class="sc-row"><span class="sc-l">R:R</span><span class="sc-v">${(plan.rr && plan.rr > 0) ? plan.rr + 'x' : '—'}</span></div>
+        <div class="sc-row sc-row-size"><span class="sc-l">Size</span><span class="sc-v">${plan.positionPct}% of equity · $${(plan.dollarAmount || 0).toLocaleString()} · ${plan.shares} sh</span></div>
+      </div>
+      <div class="sniper-confirm-warn">
+        Sizing is the <strong>tighter table</strong> (CONV-3 = 2.5%) — active until n≥30 closed trades.
+        Significance is currently directional only — see top of board.
+      </div>
+    `;
+
+    // One-shot click handler that closes the modal and fires the paper trade.
+    const onGo = async () => {
+      goBtn.disabled = true;
+      goBtn.textContent = 'Firing…';
+      try {
+        await window._paperEnter(
+          sig.ticker, sig.direction, sig.score, sig.conviction || c.tier,
+          sig.sources || [], plan.entry, plan.shares, plan.positionPct
+        );
+        showToast(`Sniper: ENTERED ${plan.shares} ${sig.ticker} @ $${plan.entry.toFixed(2)}`, 'success');
+      } finally {
+        goBtn.disabled = false;
+        goBtn.textContent = 'Take the shot';
+        _closeSniperConfirm();
+        // Refresh board state so the card reflects the new position.
+        await _refreshSniperContext();
+        renderSniperBoard();
+      }
+    };
+    goBtn.onclick = onGo;
+    bd.style.display = 'flex';
+  }
+  function _closeSniperConfirm() {
+    const bd = document.getElementById('sniper-confirm-backdrop');
+    if (bd) bd.style.display = 'none';
+  }
+
+  // Single board-level click handler for action buttons + card body navigation.
+  function _onSniperBoardClick(e) {
+    const btn = e.target.closest('[data-sniper-action]');
+    if (btn) {
+      const action = btn.dataset.sniperAction;
+      const ticker = btn.dataset.ticker;
+      if (!ticker) return;
+      e.preventDefault(); e.stopPropagation();
+      if (action === 'confirm') { _openSniperConfirm(ticker); return; }
+      if (action === 'goto-holdings') {
+        // Switch to the Holdings view — the staleness/exit verdict for this ticker lives there.
+        const navBtn = document.querySelector('[data-view="holdings"]') || document.getElementById('view-holdings-nav');
+        if (navBtn && navBtn.click) navBtn.click();
+        else if (typeof openDetailByTicker === 'function') openDetailByTicker(ticker);
+        return;
+      }
+      if (action === 'watch' && typeof toggleWatchlist === 'function') {
+        toggleWatchlist(ticker);
+        showToast(`${ticker} → watchlist`, 'info');
+      }
+      return;
+    }
+    // Click anywhere else on a Sniper card → open the universal ticker detail page.
+    const card = e.target.closest('.sniper-card');
+    if (card) {
+      const ticker = card.dataset.ticker;
+      if (ticker && typeof openDetailByTicker === 'function') openDetailByTicker(ticker);
+    }
+  }
+
+  // Wire modal close handlers & board delegation once.
+  (function _wireSniperOnce() {
+    const wire = () => {
+      const board = document.getElementById('sniper-board');
+      if (board && !board._sniperWired) {
+        board.addEventListener('click', _onSniperBoardClick);
+        board._sniperWired = true;
+      }
+      const cancel = document.getElementById('sniper-confirm-cancel');
+      const cancel2 = document.getElementById('sniper-confirm-cancel2');
+      const bd = document.getElementById('sniper-confirm-backdrop');
+      [cancel, cancel2].forEach(el => { if (el && !el._sniperWired) { el.addEventListener('click', _closeSniperConfirm); el._sniperWired = true; } });
+      if (bd && !bd._sniperWired) {
+        bd.addEventListener('click', (e) => { if (e.target === bd) _closeSniperConfirm(); });
+        bd._sniperWired = true;
+      }
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);
+    else wire();
+  })();
+
+  // Expose so the existing legacy fetch can call us.
+  window.renderSniperBoard = renderSniperBoard;
+
+  // =============================================
+  // ALPHA READ — auto-generated plain-English performance analysis.
+  // Mirrors the kind of commentary you'd want from an analyst skimming your book:
+  //   1. Headline (return vs SPY, with caveat if sample is small)
+  //   2. Closed trades table (winners / losers + alpha)
+  //   3. Concentration call ("X trade is doing the work")
+  //   4. Open book skew (what's pulling / what's dragging)
+  //   5. Significance verdict in plain English
+  //   6. 3–4 action bullets
+  //   7. TL;DR
+  // Inputs are the three caches that are already refreshed on every page load.
+  // =============================================
+  function _fmtMoneySigned(v) {
+    if (v == null) return '—';
+    const sign = v >= 0 ? '+' : '−';
+    return `${sign}$${Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+  }
+  function _fmtPctSigned(v, digits = 2) {
+    if (v == null) return '—';
+    return `${v >= 0 ? '+' : ''}${v.toFixed(digits)}%`;
+  }
+  function _fmtPpSigned(v, digits = 2) {
+    if (v == null) return '—';
+    return `${v >= 0 ? '+' : ''}${v.toFixed(digits)}pp`;
+  }
+
+  function _alphaReadHeadline(s, stats) {
+    if (!s || s.totalEquity == null) {
+      return { tone: 'neutral', html: 'Not enough data yet — make a few paper trades to see an alpha read.' };
+    }
+    const ret = s.totalReturnPct || 0;
+    const spy = s.avgSpyPct;
+    const cumAlpha = s.cumulativeAlphaPP;
+    const days = s.daysIntoExperiment || 0;
+    const equity = s.totalEquity;
+    const gain = (equity - (s.capital || 0));
+
+    const small = (stats?.n || 0) < 10;
+    const beatStr = (cumAlpha != null && cumAlpha > 0)
+      ? `Cumulative alpha vs SPY: <strong>${_fmtPpSigned(cumAlpha, 1)}</strong>.`
+      : (cumAlpha != null && cumAlpha < 0)
+        ? `Cumulative alpha vs SPY: <strong class="bear">${_fmtPpSigned(cumAlpha, 1)}</strong>.`
+        : '';
+    const caveat = small
+      ? ` <span class="ar-muted">Sample is n=${stats?.n || 0} — too small to call this skill yet.</span>`
+      : '';
+    const tone = (ret >= 0 && (cumAlpha == null || cumAlpha >= 0)) ? 'ok'
+               : (ret < 0) ? 'alert' : 'warn';
+    return {
+      tone,
+      html: `<strong>${ret >= 0 ? 'Up' : 'Down'} ${_fmtMoneySigned(gain)} on $${(s.capital || 0).toLocaleString()} (${_fmtPctSigned(ret)}) in ${days} days.</strong> ${beatStr}${caveat}`,
+    };
+  }
+
+  function _alphaReadClosedTrades(rep) {
+    const trades = (rep?.bestTrades || []).concat(rep?.worstTrades || []);
+    // Dedupe by id/ticker
+    const seen = new Set();
+    const uniq = [];
+    trades.forEach(t => {
+      const key = t.id || `${t.ticker}|${t.entryDate}|${t.exitDate}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      uniq.push(t);
+    });
+    if (!uniq.length) return null;
+
+    uniq.sort((a, b) => (b.alphaPct || 0) - (a.alphaPct || 0));
+    const rows = uniq.map(t => {
+      const alpha = (t.alphaPct != null) ? t.alphaPct : null;
+      const ret = (t.returnPct != null) ? t.returnPct : null;
+      const pnl = (t.realizedPnl != null) ? t.realizedPnl : t.pnl;
+      const alphaCls = alpha == null ? '' : alpha >= 0 ? 'bull' : 'bear';
+      const winMark = alpha != null && alpha >= 0 ? '✓' : '✗';
+      return `<tr>
+        <td><strong>${escapeHtml(t.ticker || '—')}</strong></td>
+        <td class="ar-num">${pnl != null ? _fmtMoneySigned(pnl) : '—'}</td>
+        <td class="ar-num">${_fmtPctSigned(ret)}</td>
+        <td class="ar-num">${_fmtPctSigned(t.spyReturnPct, 1)}</td>
+        <td class="ar-num ${alphaCls}"><strong>${_fmtPpSigned(alpha, 1)}</strong> ${winMark}</td>
+      </tr>`;
+    }).join('');
+
+    return `
+      <table class="ar-trades">
+        <thead><tr><th>Trade</th><th>P&amp;L</th><th>Return</th><th>SPY same window</th><th>Alpha</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    `;
+  }
+
+  function _alphaReadConcentration(rep) {
+    // Detect single-trade carrying: if one closed trade's alpha contribution > 60% of cum alpha
+    const trades = (rep?.bestTrades || []).concat(rep?.worstTrades || []);
+    const seen = new Set();
+    const uniq = trades.filter(t => {
+      const key = t.id || `${t.ticker}|${t.entryDate}|${t.exitDate}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    if (uniq.length < 2) return null;
+    const sumAlpha = uniq.reduce((s, t) => s + Math.abs(t.alphaPct || 0), 0);
+    if (sumAlpha === 0) return null;
+    const biggest = [...uniq].sort((a, b) => Math.abs(b.alphaPct || 0) - Math.abs(a.alphaPct || 0))[0];
+    const share = Math.abs(biggest.alphaPct || 0) / sumAlpha;
+    if (share < 0.50) return null;
+    const sign = (biggest.alphaPct || 0) >= 0 ? 'wins' : 'losses';
+    const cumAlpha = rep?.summary?.cumulativeAlphaPP;
+    const others = uniq.filter(t => t !== biggest);
+    const otherAvg = others.length ? others.reduce((s, t) => s + (t.alphaPct || 0), 0) / others.length : 0;
+
+    return {
+      tone: share > 0.70 ? 'warn' : 'neutral',
+      html: `<strong>${escapeHtml(biggest.ticker)} is doing ${(share * 100).toFixed(0)}% of the work.</strong>
+        It posted <strong class="${(biggest.alphaPct||0) >= 0 ? 'bull' : 'bear'}">${_fmtPpSigned(biggest.alphaPct, 1)}</strong> alpha.
+        Strip it out and the other ${others.length} closed trade${others.length === 1 ? '' : 's'} average <strong>${_fmtPpSigned(otherAvg, 1)}</strong> alpha —
+        ${otherAvg >= 0 ? 'still positive but much smaller' : 'actually negative without the outlier'}.`,
+    };
+  }
+
+  function _alphaReadOpenBook(positions) {
+    if (!positions || !positions.length) return null;
+    // Bucket by unrealized %
+    const winners = positions.filter(p => (p.unrealizedPct || 0) > 5).sort((a, b) => (b.unrealizedPct || 0) - (a.unrealizedPct || 0));
+    const losers  = positions.filter(p => (p.unrealizedPct || 0) < -2).sort((a, b) => (a.unrealizedPct || 0) - (b.unrealizedPct || 0));
+    const flat    = positions.filter(p => Math.abs(p.unrealizedPct || 0) <= 2);
+
+    // Cap-tier skew — small/mid vs mega
+    let smallMidGain = 0, megaGain = 0, smallMidCt = 0, megaCt = 0;
+    positions.forEach(p => {
+      const tier = (typeof getCapTier === 'function') ? getCapTier(p.ticker, ACTIVE_DATA) : 'unknown';
+      const pnl = p.unrealizedPnl || 0;
+      if (tier === 'mega' || tier === 'large') { megaGain += pnl; megaCt++; }
+      else { smallMidGain += pnl; smallMidCt++; }
+    });
+
+    const lines = [];
+    if (winners.length) {
+      const top = winners.slice(0, 4).map(p => `<strong>${escapeHtml(p.ticker)}</strong> ${_fmtPctSigned(p.unrealizedPct, 0)}`).join(' · ');
+      lines.push(`Working (${winners.length}): ${top}${winners.length > 4 ? ' …' : ''}`);
+    }
+    if (losers.length) {
+      const bot = losers.slice(0, 3).map(p => `<strong>${escapeHtml(p.ticker)}</strong> ${_fmtPctSigned(p.unrealizedPct, 0)}`).join(' · ');
+      lines.push(`Dragging (${losers.length}): ${bot}`);
+    }
+    if (flat.length) lines.push(`Flat (${flat.length}): inside ±2%.`);
+
+    const skewNote = (smallMidCt > 0 && megaCt > 0)
+      ? `Cap skew: ${smallMidCt} small/mid contributing ${_fmtMoneySigned(smallMidGain)}, ${megaCt} large/mega contributing ${_fmtMoneySigned(megaGain)}.`
+      : null;
+
+    return {
+      html: `<ul class="ar-list">${lines.map(l => `<li>${l}</li>`).join('')}${skewNote ? `<li class="ar-muted">${skewNote}</li>` : ''}</ul>`,
+    };
+  }
+
+  function _alphaReadSignificance(stats) {
+    if (!stats || stats.n == null) return null;
+    const n = stats.n, p = stats.pApprox, t = stats.tStat;
+    const lo = stats.confidence95Low, hi = stats.confidence95High;
+    let tone, verdict;
+    if (n < 10) {
+      tone = 'warn';
+      verdict = `n=${n} — your "alpha" is <strong>statistically indistinguishable from random luck</strong> at this sample size. Need ~25–30 closed trades before the t-test can tell skill from noise.`;
+    } else if (p != null && p < 0.05) {
+      tone = 'ok';
+      verdict = `n=${n} · t=${t?.toFixed(2)} · p≈${p.toFixed(2)} — <strong>statistically significant</strong>. You are likely generating real alpha.`;
+    } else if (p != null && p < 0.10) {
+      tone = 'warn';
+      verdict = `n=${n} · t=${t?.toFixed(2)} · p≈${p.toFixed(2)} — <strong>borderline</strong>. Suggestive but not conclusive.`;
+    } else {
+      tone = 'alert';
+      verdict = `n=${n} · t=${t?.toFixed(2)} · p≈${p?.toFixed(2)} — <strong>not significant</strong>. Returns indistinguishable from random at this confidence level.`;
+    }
+    const ci = (lo != null && hi != null) ? ` 95% CI for true alpha: [${lo.toFixed(1)}, ${hi.toFixed(1)}]pp.` : '';
+    return { tone, html: verdict + ci };
+  }
+
+  function _alphaReadActions(s, rep, positions) {
+    const stats = rep?.statistics || {};
+    const summary = rep?.summary || {};
+    const items = [];
+
+    // Sample size
+    if ((stats.n || 0) < 10) {
+      items.push(`<strong>Trade more, smaller.</strong> Every closed trade compresses the confidence interval — you need ~${30 - (stats.n || 0)} more to call this real.`);
+    }
+
+    // Concentration in closed P&L
+    const trades = (rep?.bestTrades || []).concat(rep?.worstTrades || []);
+    const seen = new Set();
+    const uniq = trades.filter(t => {
+      const k = t.id || `${t.ticker}|${t.entryDate}|${t.exitDate}`;
+      if (seen.has(k)) return false; seen.add(k); return true;
+    });
+    if (uniq.length >= 2) {
+      const sumA = uniq.reduce((s, t) => s + Math.abs(t.alphaPct || 0), 0);
+      const top = [...uniq].sort((a, b) => Math.abs(b.alphaPct || 0) - Math.abs(a.alphaPct || 0))[0];
+      const share = sumA > 0 ? Math.abs(top.alphaPct || 0) / sumA : 0;
+      if (share > 0.60) {
+        items.push(`<strong>Watch ${escapeHtml(top.ticker)}-dependence.</strong> One trade is carrying the alpha story. One bad trade of similar size flips the picture.`);
+      }
+    }
+
+    // Attribution gap (mostly "manual" sources)
+    const manualOnly = uniq.length > 0 && uniq.every(t => (t.sources || []).join(',') === 'manual');
+    if (manualOnly) {
+      items.push(`<strong>Use the Sniper Board.</strong> All closed trades have source = "manual" — the system can't yet show which signals are paying you. Take Sniper picks via the confirm flow and attribution will start splitting credit.`);
+    }
+
+    // Concentration risk in open book (>25% in one position)
+    if (positions && s?.totalEquity) {
+      const enriched = positions.map(p => ({
+        ticker: p.ticker,
+        value: (p.currentPrice || p.entryPrice || 0) * (p.shares || 0),
+      })).sort((a, b) => b.value - a.value);
+      const top = enriched[0];
+      if (top) {
+        const pct = (top.value / s.totalEquity) * 100;
+        if (pct > 25) {
+          items.push(`<strong>${escapeHtml(top.ticker)} is ${pct.toFixed(0)}% of equity</strong> — over your 25% concentration rule. Consider trimming.`);
+        }
+      }
+    }
+
+    // Cap-tier skew
+    if (positions && positions.length) {
+      let small = 0, mega = 0;
+      positions.forEach(p => {
+        const t = (typeof getCapTier === 'function') ? getCapTier(p.ticker, ACTIVE_DATA) : 'unknown';
+        const pnl = p.unrealizedPnl || 0;
+        if (t === 'mega' || t === 'large') mega += pnl; else small += pnl;
+      });
+      if (small > 0 && mega <= 0 && positions.length > 4) {
+        items.push(`<strong>Mega-caps are dead weight on alpha.</strong> Small/mid-caps are doing the lifting — matches your scoring's obscurity tilt. Consider whether mega-cap positions still earn their slot.`);
+      }
+    }
+
+    if (!items.length) {
+      items.push(`No flags right now — the system has no immediate complaints. Keep feeding it closed trades to grow the sample.`);
+    }
+    return `<ol class="ar-actions">${items.map(i => `<li>${i}</li>`).join('')}</ol>`;
+  }
+
+  function _alphaReadTldr(s, stats, concentration) {
+    if (!s || s.totalEquity == null) return null;
+    const ret = s.totalReturnPct || 0;
+    const cum = s.cumulativeAlphaPP;
+    const n = stats?.n || 0;
+    const small = n < 10;
+    const dep = concentration ? ` ${concentration.html.replace(/<[^>]+>/g, '').split('.')[0]}.` : '';
+    const verdict = (ret >= 0 && cum != null && cum > 0)
+      ? `Up money, beating SPY${cum ? ` by ${_fmtPpSigned(cum, 0)}` : ''}.`
+      : (ret < 0)
+        ? `Down on the period.`
+        : `Roughly flat — not yet beating SPY.`;
+    const tail = small
+      ? ` Statistically can't yet distinguish skill from luck (n=${n}). Keep trading${dep ? ',' : '.'}${dep} Use the Sniper Board so attribution can prove which signals work.`
+      : ` Sample is finally large enough to read — see the significance line above.`;
+    return verdict + tail;
+  }
+
+  function renderAlphaRead() {
+    const body = document.getElementById('alpha-read-body');
+    const asof = document.getElementById('alpha-read-asof');
+    if (!body) return;
+
+    const s = (_sniperReportCache && _sniperReportCache.summary) || _sniperSummaryCache || null;
+    const stats = (_sniperReportCache && _sniperReportCache.statistics) || null;
+    const positions = _sniperPositionsCache || [];
+
+    if (!s || s.totalEquity == null) {
+      body.innerHTML = '<div class="alpha-read-loading">Performance data not loaded yet.</div>';
+      return;
+    }
+
+    const headline = _alphaReadHeadline(s, stats);
+    const tradesHtml = _alphaReadClosedTrades(_sniperReportCache);
+    const concentration = _alphaReadConcentration(_sniperReportCache);
+    const openBook = _alphaReadOpenBook(positions);
+    const sig = _alphaReadSignificance(stats);
+    const actions = _alphaReadActions(s, _sniperReportCache, positions);
+    const tldr = _alphaReadTldr(s, stats, concentration);
+
+    if (asof) {
+      const ts = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+      asof.textContent = `As of ${ts} · refreshes every page load`;
+    }
+
+    body.innerHTML = `
+      <div class="ar-headline ar-headline--${headline.tone}">${headline.html}</div>
+
+      ${tradesHtml ? `
+        <div class="ar-block">
+          <div class="ar-block-title">What the closed trades say <span class="ar-block-note">(n=${stats?.n || 0})</span></div>
+          ${tradesHtml}
+        </div>
+      ` : ''}
+
+      ${concentration ? `
+        <div class="ar-block ar-block--${concentration.tone}">
+          <div class="ar-block-title">Concentration check</div>
+          <div class="ar-block-body">${concentration.html}</div>
+        </div>
+      ` : ''}
+
+      ${openBook ? `
+        <div class="ar-block">
+          <div class="ar-block-title">Open book — what's working / what's dragging</div>
+          <div class="ar-block-body">${openBook.html}</div>
+        </div>
+      ` : ''}
+
+      ${sig ? `
+        <div class="ar-block ar-block--${sig.tone}">
+          <div class="ar-block-title">Significance verdict</div>
+          <div class="ar-block-body">${sig.html}</div>
+        </div>
+      ` : ''}
+
+      <div class="ar-block">
+        <div class="ar-block-title">What the numbers say to do</div>
+        ${actions}
+      </div>
+
+      ${tldr ? `
+        <div class="ar-tldr">
+          <span class="ar-tldr-label">TL;DR</span>
+          <span class="ar-tldr-text">${escapeHtml(tldr)}</span>
+        </div>
+      ` : ''}
+    `;
+  }
+  window.renderAlphaRead = renderAlphaRead;
+
+  // =============================================
+  // ATTRIBUTION LAB — answers "where did alpha actually come from"
+  // Reads /api.py/paper/attribution and renders four buckets:
+  //   1. By source (per-signal-source, credit-split)
+  //   2. Manual vs system-tagged (head-to-head)
+  //   3. Single-source vs multi-source (does convergence help?)
+  //   4. By cap tier
+  // Sample-size flags (good / thin / insufficient) shown inline.
+  // =============================================
+  let _attribCache = null;
+  async function fetchAttribution() {
+    try {
+      _attribCache = await fetchJSON(`${CGI_BIN}/api.py/paper/attribution`);
+    } catch (e) {
+      console.warn('Attribution fetch failed', e);
+      _attribCache = null;
+    }
+    renderAttribution();
+  }
+
+  function _attribTone(b) {
+    // Bullish / bearish / neutral coloring for a row's avg alpha
+    const a = b.avgAlpha || 0;
+    if (a >= 5)   return 'bull';
+    if (a >= 0)   return 'ok';
+    if (a >= -5)  return 'bear-soft';
+    return 'bear';
+  }
+  function _attribSampleBadge(q) {
+    const label = q === 'good' ? 'good n' : q === 'thin' ? 'thin n' : 'n too small';
+    return `<span class="attrib-quality attrib-quality--${q}">${label}</span>`;
+  }
+  function _attribFmtSigned(v, suffix = '', digits = 1) {
+    if (v == null) return '—';
+    const sign = v >= 0 ? '+' : '';
+    return `${sign}${v.toFixed(digits)}${suffix}`;
+  }
+  function _attribFmtMoney(v) {
+    if (v == null) return '—';
+    const sign = v >= 0 ? '+' : '−';
+    return `${sign}$${Math.abs(v).toFixed(2)}`;
+  }
+
+  function _attribRow(label, b) {
+    const tone = _attribTone(b);
+    return `
+      <tr class="attrib-row attrib-row--${tone}">
+        <td class="attrib-key">${escapeHtml(label)}</td>
+        <td class="attrib-num">${b.n.toFixed(b.n % 1 ? 1 : 0)}</td>
+        <td class="attrib-num">${b.winRate.toFixed(0)}%</td>
+        <td class="attrib-num attrib-pnl">${_attribFmtMoney(b.sumPnl)}</td>
+        <td class="attrib-num attrib-alpha">${_attribFmtSigned(b.sumAlpha, 'pp')}</td>
+        <td class="attrib-num attrib-alpha"><strong>${_attribFmtSigned(b.avgAlpha, 'pp', 2)}</strong></td>
+        <td class="attrib-quality-cell">${_attribSampleBadge(b.sampleQuality)}</td>
+      </tr>
+    `;
+  }
+
+  function _attribTable(title, rows, subhead = '') {
+    return `
+      <div class="attrib-table-wrap">
+        <div class="attrib-table-head">
+          <h4 class="attrib-table-title">${escapeHtml(title)}</h4>
+          ${subhead ? `<span class="attrib-table-sub">${escapeHtml(subhead)}</span>` : ''}
+        </div>
+        <table class="attrib-table">
+          <thead><tr>
+            <th>Bucket</th>
+            <th class="attrib-num">n</th>
+            <th class="attrib-num">WR</th>
+            <th class="attrib-num">Σ P&amp;L</th>
+            <th class="attrib-num">Σ alpha</th>
+            <th class="attrib-num">avg α</th>
+            <th>Sample</th>
+          </tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  function renderAttribution() {
+    const el = document.getElementById('attrib-body');
+    const hint = document.getElementById('attrib-hint');
+    if (!el) return;
+    const d = _attribCache;
+    if (!d) {
+      el.innerHTML = '<div class="attrib-loading">No attribution data — need at least one closed trade.</div>';
+      if (hint) hint.textContent = '';
+      return;
+    }
+    if (hint) {
+      const n = d.totalClosed || 0;
+      const stats = d.statistics || {};
+      const sigStr = (stats.pApprox != null && n >= 5)
+        ? ` · t=${stats.tStat?.toFixed(2)} · p≈${stats.pApprox.toFixed(2)}`
+        : '';
+      hint.textContent = `${n} closed trade${n === 1 ? '' : 's'}${sigStr}`;
+    }
+
+    // 1. Manual vs system-tagged (the most important comparison)
+    const so = d.sourceOrigin || {};
+    const manualVsSystem = _attribTable(
+      'Manual vs system-tagged',
+      _attribRow('Manual (gut picks)', so.manual || { n:0, wins:0, winRate:0, sumPnl:0, sumAlpha:0, avgAlpha:0, sampleQuality:'insufficient' }) +
+      _attribRow('System-tagged (any signal)', so.systemTagged || { n:0, wins:0, winRate:0, sumPnl:0, sumAlpha:0, avgAlpha:0, sampleQuality:'insufficient' }),
+      'If manual outperforms, the system is research-tool, not picker.'
+    );
+
+    // 2. Single-source vs multi-source (does convergence actually help?)
+    const conv = d.convergence || {};
+    const singleVsMulti = _attribTable(
+      'Single-source vs multi-source convergence',
+      _attribRow('Single source', conv.single || { n:0, wins:0, winRate:0, sumPnl:0, sumAlpha:0, avgAlpha:0, sampleQuality:'insufficient' }) +
+      _attribRow('Multi-source (≥2)', conv.multi || { n:0, wins:0, winRate:0, sumPnl:0, sumAlpha:0, avgAlpha:0, sampleQuality:'insufficient' }),
+      'Tests the convergence hypothesis. If multi-source ≤ single, convergence is not the edge.'
+    );
+
+    // 3. Per signal source
+    const bySource = (d.bySource || []).map(b => _attribRow(b.key, b)).join('');
+    const sourceTable = _attribTable(
+      'Per signal source',
+      bySource || `<tr><td colspan="7" class="attrib-empty">No source attribution yet.</td></tr>`,
+      'Credit split equally across sources on multi-source trades.'
+    );
+
+    // 4. By cap tier
+    const byCap = (d.byCap || []).map(b => _attribRow(b.key, b)).join('');
+    const capTable = _attribTable(
+      'By cap tier',
+      byCap || `<tr><td colspan="7" class="attrib-empty">No cap-tier data.</td></tr>`,
+      'Higher avg alpha in mid/small confirms the obscurity-tilt thesis.'
+    );
+
+    el.innerHTML = `
+      <div class="attrib-grid">
+        ${manualVsSystem}
+        ${singleVsMulti}
+        ${sourceTable}
+        ${capTable}
+      </div>
+      <p class="attrib-foot">Attribution is over closed trades only. <strong>Honest caveat:</strong> on small samples (n &lt; 5) these numbers are directional only and cannot reject the null. Phase 2 backtester will replay the historical signal log against price history to expand the sample size dramatically.</p>
+    `;
+  }
+  window.renderAttribution = renderAttribution;
+
+  // =============================================
+  // REGIME LAB — backtested trading regimes ranked side-by-side
+  // =============================================
+  let _regimeLabCache = null;
+  let _regimeLabFetching = false;
+
+  async function fetchRegimeLab() {
+    if (_regimeLabFetching) return;
+    _regimeLabFetching = true;
+    try {
+      _regimeLabCache = await fetchJSON(`${CGI_BIN}/api.py/regimes/compare`);
+    } catch (e) {
+      console.warn('Regime Lab fetch failed', e);
+      _regimeLabCache = { error: String(e) };
+    } finally {
+      _regimeLabFetching = false;
+    }
+    renderRegimeLab();
+  }
+
+  function _regimeVerdictTone(v) {
+    return v === 'significant' ? 'good'
+         : v === 'borderline' ? 'warn'
+         : v === 'not significant' ? 'bad'
+         : 'thin';
+  }
+  function _regimeVerdictLabel(v) {
+    return v === 'significant' ? '✓ significant'
+         : v === 'borderline' ? '~ borderline'
+         : v === 'not significant' ? '✗ not significant'
+         : `~ n too small`;
+  }
+
+  function _regimeCard(r, isWinner) {
+    if (r.error) {
+      return `<div class="regime-card regime-card--error"><div class="regime-card-head"><strong>${escapeHtml(r.regimeId)}</strong></div><div class="regime-card-error">Error: ${escapeHtml(r.error)}</div></div>`;
+    }
+    const s   = r.summary || {};
+    const sig = r.significance || {};
+    const verdictTone = _regimeVerdictTone(sig.verdict);
+    const verdictLbl  = _regimeVerdictLabel(sig.verdict);
+    const sharpeWarn  = s.sharpeCaveat === 'clustered_exits';
+    const alphaCls    = (s.avgAlphaPp || 0) > 0 ? 'bull' : 'bear';
+    const sharpeCls   = (s.sharpe || 0) >= 1.5 ? 'bull' : (s.sharpe || 0) >= 0.5 ? 'ok' : 'bear';
+
+    return `
+      <div class="regime-card ${isWinner ? 'regime-card--winner' : ''} regime-card--${verdictTone}">
+        <div class="regime-card-head">
+          <span class="regime-rank">#${r.rank}</span>
+          <div class="regime-id">
+            <strong>${escapeHtml(r.regimeName || r.regimeId)}</strong>
+            ${isWinner ? '<span class="regime-winner-badge">winner</span>' : ''}
+          </div>
+          <span class="regime-verdict regime-verdict--${verdictTone}">${verdictLbl}</span>
+        </div>
+        <p class="regime-hypothesis">${escapeHtml(r.hypothesis || '')}</p>
+        <div class="regime-stats">
+          <div class="regime-stat"><div class="regime-stat-l">Trades</div><div class="regime-stat-v">${s.nTrades || 0}</div></div>
+          <div class="regime-stat"><div class="regime-stat-l">Win rate</div><div class="regime-stat-v">${s.winRate}%</div></div>
+          <div class="regime-stat"><div class="regime-stat-l">Avg α</div><div class="regime-stat-v ${alphaCls}">${s.avgAlphaPp >= 0 ? '+' : ''}${s.avgAlphaPp}pp</div></div>
+          <div class="regime-stat"><div class="regime-stat-l">Cum α</div><div class="regime-stat-v ${alphaCls}">${s.cumulativeAlphaPp >= 0 ? '+' : ''}${s.cumulativeAlphaPp}pp</div></div>
+          <div class="regime-stat"><div class="regime-stat-l">Sharpe ${sharpeWarn ? '⚠' : ''}</div><div class="regime-stat-v ${sharpeCls}" title="${sharpeWarn ? 'Clustered exits — returns hit the same TP cap. Sharpe is artificial.' : ''}">${s.sharpe}</div></div>
+          <div class="regime-stat"><div class="regime-stat-l">Max DD</div><div class="regime-stat-v">${s.maxDrawdownPct}%</div></div>
+          <div class="regime-stat"><div class="regime-stat-l">Final ret.</div><div class="regime-stat-v ${(s.finalReturnPct||0)>=0?'bull':'bear'}">${s.finalReturnPct >= 0 ? '+' : ''}${s.finalReturnPct}%</div></div>
+          <div class="regime-stat"><div class="regime-stat-l">Avg hold</div><div class="regime-stat-v">${s.avgDaysHeld}d</div></div>
+        </div>
+        <div class="regime-sig">
+          n=${sig.n || 0} · t=${sig.tStat}${sig.pApprox != null ? ` · p≈${sig.pApprox.toFixed(3)}` : ''}${sig.ci95Lo != null ? ` · 95% CI [${sig.ci95Lo}, ${sig.ci95Hi}]pp` : ''}
+        </div>
+        ${sharpeWarn ? '<div class="regime-caveat">⚠ Clustered exits — most trades hit the take-profit cap. Sharpe is a backtest artifact, not real edge.</div>' : ''}
+      </div>
+    `;
+  }
+
+  function renderRegimeLab() {
+    const el = document.getElementById('regime-lab-body');
+    const hint = document.getElementById('regime-lab-hint');
+    if (!el) return;
+    const d = _regimeLabCache;
+    if (!d) {
+      el.innerHTML = '<div class="regime-lab-loading">Loading…</div>';
+      return;
+    }
+    if (d.error) {
+      el.innerHTML = `<div class="regime-lab-error">Backtest failed: ${escapeHtml(d.error)}</div>`;
+      return;
+    }
+    const winnerId = d.winnerId;
+    if (hint) {
+      const real = (d.regimes || []).filter(r => !r.error && (r.summary?.nTrades || 0) > 0).length;
+      hint.textContent = `${real}/${d.count} regimes returned trades · winner: ${winnerId || '—'}`;
+    }
+    const cards = (d.regimes || []).map(r => _regimeCard(r, r.regimeId === winnerId)).join('');
+    el.innerHTML = `<div class="regime-lab-grid">${cards}</div>
+      <p class="regime-lab-foot">Each regime replayed against the historical signal log (${1253} signals) and cached price history. <strong>Caveat:</strong> the backtest simplifies real-world frictions — no slippage, no liquidity constraint, no impact cost. Verdicts marked "clustered exits" mean every trade hit the same take-profit; the Sharpe is artificial. Use this to rank hypotheses, not to set targets.</p>`;
+  }
+  window.renderRegimeLab = renderRegimeLab;
+
+  // =============================================
+  // REGIME RUNNER UI — live automated paper trader status + head-to-head
+  // =============================================
+  let _regimeRunnerCache = null;
+  async function fetchRegimeRunner() {
+    try {
+      _regimeRunnerCache = await fetchJSON(`${CGI_BIN}/api.py/regimes/runner/book`);
+    } catch (e) {
+      console.warn('Regime runner fetch failed', e);
+      _regimeRunnerCache = { error: String(e) };
+    }
+    renderRegimeRunner();
+  }
+
+  async function _triggerRegimeCycle(kind) {
+    const path = kind === 'entry' ? 'regimes/runner/trigger-entry' : 'regimes/runner/trigger-exit';
+    try {
+      const res = await fetchJSON(`${CGI_BIN}/api.py/${path}`);
+      const msg = kind === 'entry'
+        ? `Entry cycle: ${(res.opened || []).length} opened · ${(res.skipped || []).length} skipped`
+        : `Exit cycle: ${(res.closed || []).length} closed · ${res.stillOpen || 0} still open`;
+      if (typeof showToast === 'function') showToast(msg, 'success');
+      else alert(msg);
+      fetchRegimeRunner();
+    } catch (e) {
+      if (typeof showToast === 'function') showToast(`Trigger failed: ${e}`, 'error');
+    }
+  }
+
+  function _fmtEtTime(iso) {
+    if (!iso) return '—';
+    try {
+      const d = new Date(iso);
+      return d.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' });
+    } catch (e) { return iso; }
+  }
+  function _fmtEtDateTime(iso) {
+    if (!iso) return '—';
+    try {
+      const d = new Date(iso);
+      return d.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    } catch (e) { return iso; }
+  }
+
+  function renderRegimeRunner() {
+    const el = document.getElementById('regime-runner-body');
+    if (!el) return;
+    const d = _regimeRunnerCache;
+    if (!d) {
+      el.innerHTML = '<div class="autopilot-loading">Connecting to autopilot…</div>';
+      return;
+    }
+    if (d.error) {
+      el.innerHTML = `<div class="autopilot-error">Autopilot unreachable: ${escapeHtml(d.error)}</div>`;
+      return;
+    }
+    const st = d.state || {};
+    const bk = d.book || {};
+    const positions = d.positions || [];
+    const halt = d.halt;
+
+    // What just happened in one line
+    let lastActionText;
+    if (st.lastEntryRun && (!st.lastExitRun || (st.lastEntryRun.ts || '') > (st.lastExitRun.ts || ''))) {
+      lastActionText = `Entry cycle ${_fmtEtDateTime(st.lastEntryRun.ts)} — opened <strong>${st.lastEntryRun.opened || 0}</strong>, skipped ${st.lastEntryRun.skipped || 0}.`;
+    } else if (st.lastExitRun) {
+      lastActionText = `Exit check ${_fmtEtDateTime(st.lastExitRun.ts)} — closed <strong>${st.lastExitRun.closed || 0}</strong>, ${st.lastExitRun.stillOpen || 0} still holding.`;
+    } else {
+      lastActionText = 'No cycles yet. First entry cycle at <strong>' + _fmtEtDateTime(st.nextEntryRun) + '</strong>.';
+    }
+
+    const statusLabel = halt ? 'HALTED' : (st.running ? 'RUNNING' : 'STOPPED');
+    const statusTone  = halt ? 'halted' : (st.running ? 'running' : 'stopped');
+    const totalRet = bk.totalReturnPct || 0;
+    const retCls   = totalRet >= 0 ? 'bull' : 'bear';
+    const equity   = bk.totalEquity || 0;
+    const deployed = bk.positionsValue || 0;
+    const cash     = bk.cash || 0;
+    const realized = bk.realizedPnl || 0;
+    const cumAlpha = bk.cumulativeAlphaPp || 0;
+
+    const haltBanner = halt
+      ? `<div class="ap-halt-banner">
+          <div class="ap-halt-icon">⛔</div>
+          <div class="ap-halt-body">
+            <div class="ap-halt-title">AUTOPILOT HALTED · ${escapeHtml((halt.trigger || 'manual').toUpperCase())}</div>
+            <div class="ap-halt-reason">${escapeHtml(halt.reason || '')}</div>
+            <div class="ap-halt-meta">Halted ${_fmtEtDateTime(halt.haltedAt)}</div>
+          </div>
+          <button type="button" class="ap-btn ap-btn--resume" id="rr-resume">Resume autopilot</button>
+        </div>`
+      : '';
+
+    const positionsHtml = positions.length
+      ? `<div class="ap-positions-grid">${positions.map(p => {
+          const now = p.currentPrice || p.entryPrice || 0;
+          const entry = p.entryPrice || 0;
+          const pnlPct = entry ? ((now - entry) / entry) * 100 : 0;
+          const pnlCls = pnlPct >= 0 ? 'bull' : 'bear';
+          const stopDist = entry ? ((p.stopLoss - entry) / entry) * 100 : 0;
+          const tgtDist  = entry ? ((p.takeProfit - entry) / entry) * 100 : 0;
+          return `
+            <div class="ap-pos" data-ticker="${escapeHtml(p.ticker || '')}">
+              <div class="ap-pos-head">
+                <span class="ap-pos-ticker">${escapeHtml(p.ticker || '')}</span>
+                <span class="ap-pos-pnl ${pnlCls}">${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%</span>
+              </div>
+              <div class="ap-pos-prices"><span class="ap-pos-label">entry</span> $${entry.toFixed(2)} <span class="ap-pos-arrow">→</span> <strong>$${now.toFixed(2)}</strong></div>
+              <div class="ap-pos-bands">
+                <span class="ap-pos-band bear">stop ${stopDist.toFixed(0)}%</span>
+                <span class="ap-pos-band bull">target +${tgtDist.toFixed(0)}%</span>
+              </div>
+            </div>`;
+        }).join('')}</div>`
+      : `<div class="ap-empty">No open positions yet. Next entry cycle at <strong>${_fmtEtDateTime(st.nextEntryRun)}</strong>.</div>`;
+
+    el.innerHTML = `
+      ${haltBanner}
+      <div class="ap-top">
+        <div class="ap-status">
+          <span class="ap-status-pill ap-status-pill--${statusTone}"><span class="ap-status-dot"></span>${statusLabel}</span>
+          <div class="ap-status-meta">Autopilot · <strong>${escapeHtml(d.regimeId || '—')}</strong> regime · isolated $${(bk.capital || 0).toLocaleString()} paper book</div>
+        </div>
+        <div class="ap-headline">
+          <div class="ap-headline-num ${retCls}">${totalRet >= 0 ? '+' : ''}${totalRet.toFixed(2)}%</div>
+          <div class="ap-headline-sub">$${equity.toLocaleString(undefined, {maximumFractionDigits:2})} equity</div>
+        </div>
+        <div class="ap-controls">
+          <button type="button" class="ap-btn ap-btn--ghost" id="rr-trigger-entry" title="Force an entry cycle now">Run entry</button>
+          <button type="button" class="ap-btn ap-btn--ghost" id="rr-trigger-exit" title="Force an exit cycle now">Run exit</button>
+        </div>
+      </div>
+
+      <div class="ap-activity">
+        <div class="ap-activity-row"><span class="ap-activity-label">Just now:</span><span class="ap-activity-text">${lastActionText}</span></div>
+        <div class="ap-activity-row"><span class="ap-activity-label">Next:</span><span class="ap-activity-text">Entry <strong>${_fmtEtDateTime(st.nextEntryRun)}</strong> · exit check <strong>${_fmtEtDateTime(st.nextExitRun)}</strong></span></div>
+      </div>
+
+      <div class="ap-stats">
+        <div class="ap-stat"><div class="ap-stat-l">Open</div><div class="ap-stat-v">${bk.openPositions || 0}</div></div>
+        <div class="ap-stat"><div class="ap-stat-l">Deployed</div><div class="ap-stat-v">$${deployed.toLocaleString(undefined, {maximumFractionDigits:0})}</div></div>
+        <div class="ap-stat"><div class="ap-stat-l">Cash</div><div class="ap-stat-v">$${cash.toLocaleString(undefined, {maximumFractionDigits:0})}</div></div>
+        <div class="ap-stat"><div class="ap-stat-l">Closed</div><div class="ap-stat-v">${bk.closedTrades || 0}</div></div>
+        <div class="ap-stat"><div class="ap-stat-l">Realized P&L</div><div class="ap-stat-v ${realized >= 0 ? 'bull' : 'bear'}">${realized >= 0 ? '+' : '−'}$${Math.abs(realized).toFixed(2)}</div></div>
+        <div class="ap-stat"><div class="ap-stat-l">α vs SPY</div><div class="ap-stat-v ${cumAlpha >= 0 ? 'bull' : 'bear'}">${cumAlpha >= 0 ? '+' : ''}${cumAlpha}pp</div></div>
+      </div>
+
+      <div class="ap-positions-wrap">
+        <h3 class="ap-positions-title">What autopilot is holding right now</h3>
+        ${positionsHtml}
+      </div>
+
+      <div class="ap-halt-rules">
+        <span class="ap-halt-rules-label">Auto-halt fires when:</span>
+        <span class="ap-halt-rule">equity drops &gt; ${Math.abs((d.thresholds && d.thresholds.maxDrawdownPct) || -15)}%</span>
+        <span class="ap-halt-rule">${(d.thresholds && d.thresholds.negAlphaMinClosed) || 20} closed trades with neg avg α</span>
+        <span class="ap-halt-rule">${(d.thresholds && d.thresholds.manualLeadMinClosed) || 50} closed + manual book leads by &gt;${(d.thresholds && d.thresholds.manualLeadGapPp) || 5}pp</span>
+      </div>
+    `;
+
+    document.getElementById('rr-trigger-entry')?.addEventListener('click', () => _triggerRegimeCycle('entry'));
+    document.getElementById('rr-trigger-exit')?.addEventListener('click', () => _triggerRegimeCycle('exit'));
+    document.getElementById('rr-resume')?.addEventListener('click', async () => {
+      if (!confirm('Resume autopilot? Halt was triggered for a reason — make sure you\'ve investigated.')) return;
+      try {
+        await fetchJSON(`${CGI_BIN}/api.py/regimes/runner/resume`);
+        if (typeof showToast === 'function') showToast('Autopilot resumed', 'success');
+        fetchRegimeRunner();
+      } catch (e) {
+        if (typeof showToast === 'function') showToast(`Resume failed: ${e}`, 'error');
+      }
+    });
+    el.querySelectorAll('.ap-pos[data-ticker]').forEach(card => {
+      card.addEventListener('click', () => {
+        const t = card.dataset.ticker;
+        if (t && typeof openDetailByTicker === 'function') openDetailByTicker(t);
+      });
+    });
+  }
+  window.renderRegimeRunner = renderRegimeRunner;
+
+  // =============================================
+  // UNIVERSAL DEPTH MODAL — opened by any [data-explain] element.
+  // Each value of data-explain registers a builder function below; the body
+  // is rendered fresh on open. Centralizes "why this number?" into one place.
+  // =============================================
+  const _explainBuilders = {};
+  function registerExplain(key, builder) { _explainBuilders[key] = builder; }
+  function _openExplain(key, ctx) {
+    const bd = document.getElementById('explain-backdrop');
+    const titleEl = document.getElementById('explain-title');
+    const bodyEl  = document.getElementById('explain-body');
+    if (!bd || !titleEl || !bodyEl) return;
+    const builder = _explainBuilders[key];
+    if (!builder) {
+      titleEl.textContent = 'Details';
+      bodyEl.innerHTML = `<div class="sniper-confirm-warn">No explanation registered for "${escapeHtml(key)}".</div>`;
+    } else {
+      try {
+        const out = builder(ctx || {}) || {};
+        titleEl.textContent = out.title || 'Details';
+        bodyEl.innerHTML = out.html || '';
+      } catch (e) {
+        titleEl.textContent = 'Details';
+        bodyEl.innerHTML = `<div class="sniper-confirm-warn">Couldn't build explanation: ${escapeHtml(String(e))}</div>`;
+      }
+    }
+    bd.style.display = 'flex';
+  }
+  function _closeExplain() {
+    const bd = document.getElementById('explain-backdrop');
+    if (bd) bd.style.display = 'none';
+  }
+
+  // Wire global click delegation + close handlers (once)
+  (function _wireExplainOnce() {
+    const wire = () => {
+      if (document._explainWired) return;
+      document._explainWired = true;
+      document.addEventListener('click', (e) => {
+        const trigger = e.target.closest('[data-explain]');
+        if (!trigger) return;
+        e.preventDefault(); e.stopPropagation();
+        const key = trigger.dataset.explain;
+        const ctx = trigger.dataset.explainCtx ? JSON.parse(trigger.dataset.explainCtx) : {};
+        _openExplain(key, ctx);
+      });
+      const x = document.getElementById('explain-x');
+      const bd = document.getElementById('explain-backdrop');
+      if (x) x.addEventListener('click', _closeExplain);
+      if (bd) bd.addEventListener('click', (e) => { if (e.target === bd) _closeExplain(); });
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);
+    else wire();
+  })();
+
+  // ---- Builders for the (?) modal ----
+  registerExplain('shenanigan', (ctx) => {
+    const t = ctx.ticker || '';
+    const deck = (typeof buildSniperDeck === 'function') ? buildSniperDeck() : null;
+    const c = deck ? deck.deck.find(x => x.sig && x.sig.ticker === t) : null;
+    if (!c) return { title: 'Shenanigan score', html: '<div class="sniper-confirm-warn">Card not in current deck.</div>' };
+    const sig = c.sig || {};
+    const an = c.anomaly || {};
+    const score10 = Math.max(0, Math.min(10, Number(sig.score) || 0));
+    const base = score10 * 10;
+    const ov = an.overlays || {};
+    const bonusItems = [];
+    if (ov.cluster) bonusItems.push(['Cluster overlay', '+6']);
+    if (ov.nexus) bonusItems.push([`Committee nexus (${ov.nexusScore || 6})`, `+${Math.min(8, ov.nexusScore || 6)}`]);
+    if (ov.delay) bonusItems.push([`Late-filing delay (${ov.delayScore || 4})`, `+${Math.min(6, ov.delayScore || 4)}`]);
+    if (ov.obbba) bonusItems.push([`OBBBA policy (${ov.obbbaScore || 3})`, `+${Math.min(5, ov.obbbaScore || 3)}`]);
+    const penalties = [];
+    if (c.mixed) penalties.push(['Mixed direction', '−15']);
+    if (c.veryStale) penalties.push([`Stale ${c.ageDays}d (>30)`, '−25']);
+    else if (c.stale) penalties.push([`Aging ${c.ageDays}d (>21)`, '−15']);
+    else if ((sig.signalAge || 0) > 14) penalties.push([`Aging ${sig.signalAge}d (>14)`, '−8']);
+
+    const row = (l, v, cls = '') => `<div class="sc-row"><span class="sc-l">${escapeHtml(l)}</span><span class="sc-v ${cls}">${escapeHtml(v)}</span></div>`;
+    return {
+      title: `${t} · shenanigan ${c.shenanigan}/100`,
+      html: `
+        <div class="sniper-confirm-plan">
+          ${row('Base (signal score × 10)', `${score10.toFixed(1)} × 10 = ${base.toFixed(0)}`)}
+          ${bonusItems.length ? bonusItems.map(([l, v]) => row(l, v, 'bull')).join('') : row('Forensic overlays', '0')}
+          ${penalties.map(([l, v]) => row(l, v, 'bear')).join('')}
+          <div class="sc-row sc-row-size"><span class="sc-l">Final shenanigan score</span><span class="sc-v">${c.shenanigan}/100</span></div>
+        </div>
+        <ul class="sniper-confirm-why">
+          <li>Tier: <strong>${c.tier}</strong> (≥75 + 3 src for CONV-3; ≥50 + 2 src for CONV-2; ≥40 + 1 src + overlay for FORENSIC).</li>
+          <li>Stale signals (&gt;21d) drop tier by one. Very stale (&gt;35d) forced to WATCH.</li>
+          <li>${c.inBook ? 'Already in your book — see Holdings tab for exit verdict.' : 'Not in book — fresh recommendation.'}</li>
+        </ul>
+      `,
+    };
+  });
+
+  registerExplain('alpha', () => {
+    const r = _sniperReportCache || {};
+    const s = r.summary || {};
+    const stats = r.statistics || {};
+    const fmt = (v, suffix = '') => v == null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(2)}${suffix}`;
+    return {
+      title: 'Alpha vs SPY — what this number means',
+      html: `
+        <div class="sniper-confirm-plan">
+          <div class="sc-row"><span class="sc-l">Closed trades</span><span class="sc-v">${s.tradesClosed || 0}</span></div>
+          <div class="sc-row"><span class="sc-l">Avg trade return</span><span class="sc-v bull">${fmt(s.avgReturnPct, '%')}</span></div>
+          <div class="sc-row"><span class="sc-l">Avg SPY return same window</span><span class="sc-v">${fmt(s.avgSpyPct, '%')}</span></div>
+          <div class="sc-row sc-row-size"><span class="sc-l">Avg alpha per trade</span><span class="sc-v ${(s.avgAlphaPct || 0) >= 0 ? 'bull' : 'bear'}">${fmt(s.avgAlphaPct, 'pp')}</span></div>
+          <div class="sc-row"><span class="sc-l">Cumulative alpha</span><span class="sc-v ${(s.cumulativeAlphaPP || 0) >= 0 ? 'bull' : 'bear'}">${fmt(s.cumulativeAlphaPP, 'pp')}</span></div>
+        </div>
+        <ul class="sniper-confirm-why">
+          <li>Alpha is your trade return minus SPY's return over the same window.</li>
+          <li>Positive cumulative alpha = beating buy-and-hold SPY across closed trades.</li>
+          ${stats.n != null ? `<li>Significance: n=${stats.n} · t=${stats.tStat?.toFixed(2)} · p≈${stats.pApprox?.toFixed(2)}. ${(stats.n < 10 ? 'Need ~30 closed trades to call this real.' : (stats.pApprox != null && stats.pApprox < 0.05 ? 'Statistically significant.' : 'Not yet significant.'))}</li>` : ''}
+          ${(stats.confidence95Low != null && stats.confidence95High != null) ? `<li>95% CI for true alpha: [${stats.confidence95Low.toFixed(1)}, ${stats.confidence95High.toFixed(1)}]pp.</li>` : ''}
+        </ul>
+      `,
+    };
+  });
+
+  registerExplain('total-return', () => {
+    const r = _sniperReportCache || {};
+    const s = r.summary || {};
+    return {
+      title: 'Total return — composition',
+      html: `
+        <div class="sniper-confirm-plan">
+          <div class="sc-row"><span class="sc-l">Starting capital</span><span class="sc-v">$${(s.capital || 0).toLocaleString()}</span></div>
+          <div class="sc-row"><span class="sc-l">Realized P&L (closed trades)</span><span class="sc-v ${(s.realizedPnl || 0) >= 0 ? 'bull' : 'bear'}">${(s.realizedPnl || 0) >= 0 ? '+' : '−'}$${Math.abs(s.realizedPnl || 0).toFixed(2)}</span></div>
+          <div class="sc-row"><span class="sc-l">Unrealized P&L (open positions)</span><span class="sc-v ${(s.unrealizedPnl || 0) >= 0 ? 'bull' : 'bear'}">${(s.unrealizedPnl || 0) >= 0 ? '+' : '−'}$${Math.abs(s.unrealizedPnl || 0).toFixed(2)}</span></div>
+          <div class="sc-row sc-row-size"><span class="sc-l">Current total equity</span><span class="sc-v">$${(s.totalEquity || 0).toLocaleString(undefined, {maximumFractionDigits: 2})}</span></div>
+          <div class="sc-row"><span class="sc-l">Total return</span><span class="sc-v ${(s.totalReturnPct || 0) >= 0 ? 'bull' : 'bear'}">${(s.totalReturnPct || 0) >= 0 ? '+' : ''}${(s.totalReturnPct || 0).toFixed(2)}%</span></div>
+        </div>
+        <ul class="sniper-confirm-why">
+          <li>Total return = (current equity − starting capital) ÷ starting capital.</li>
+          <li>Realized = closed trades. Unrealized = mark-to-market on open positions.</li>
+          <li>This is a paper portfolio — no friction modeled beyond the 25 bps per round-trip used in alpha math.</li>
+        </ul>
+      `,
+    };
+  });
+
+  // =============================================
+  // WHAT CHANGED TODAY — one-line heartbeat ribbon at top of Intelligence.
+  // Diffs the current snapshot against the previous one cached in localStorage.
+  // The intent is to answer "what's different since I last looked?" in plain English.
+  // =============================================
+  const CHANGED_SNAP_KEY = 'changed_snapshot_v1';
+  const CHANGED_DISMISS_KEY = 'changed_dismiss_date';
+
+  function _changedTodaySnapshot() {
+    const summary = _sniperSummaryCache || {};
+    const report  = _sniperReportCache || {};
+    const repSum  = report.summary || {};
+    const closed  = (report.bestTrades || []).concat(report.worstTrades || []);
+    return {
+      timestamp: Date.now(),
+      date: new Date().toISOString().slice(0, 10),
+      totalEquity: summary.totalEquity ?? repSum.totalEquity ?? null,
+      cash: summary.cash ?? null,
+      openPositions: Array.from(_sniperHoldingsTickers).sort(),
+      closedTradeCount: repSum.tradesClosed ?? summary.closedTrades ?? 0,
+      passingSignals: (Array.isArray(tradeSignalsData) ? tradeSignalsData.filter(s => s.passesFilter).map(s => s.ticker) : []).sort(),
+      cumAlphaPP: repSum.cumulativeAlphaPP ?? null,
+    };
+  }
+
+  function _loadChangedSnap() {
+    try { return JSON.parse(localStorage.getItem(CHANGED_SNAP_KEY) || 'null'); }
+    catch (e) { return null; }
+  }
+  function _saveChangedSnap(snap) {
+    try { localStorage.setItem(CHANGED_SNAP_KEY, JSON.stringify(snap)); } catch (e) {}
+  }
+
+  function _diffSnapshots(prev, curr) {
+    if (!prev) return null;
+    const lines = [];
+    const prevSet = new Set(prev.openPositions || []);
+    const currSet = new Set(curr.openPositions || []);
+    const opened = [...currSet].filter(t => !prevSet.has(t));
+    const closed = [...prevSet].filter(t => !currSet.has(t));
+
+    if (opened.length) lines.push(`${opened.length} new position${opened.length === 1 ? '' : 's'} (${opened.slice(0,3).join(', ')}${opened.length > 3 ? '…' : ''})`);
+    if (closed.length) lines.push(`${closed.length} closed (${closed.slice(0,3).join(', ')}${closed.length > 3 ? '…' : ''})`);
+
+    if (curr.totalEquity != null && prev.totalEquity != null) {
+      const eqDelta = curr.totalEquity - prev.totalEquity;
+      if (Math.abs(eqDelta) >= 1) {
+        const pct = prev.totalEquity > 0 ? (eqDelta / prev.totalEquity) * 100 : 0;
+        lines.push(`Equity ${eqDelta >= 0 ? '+' : '−'}$${Math.abs(eqDelta).toLocaleString(undefined, { maximumFractionDigits: 0 })} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`);
+      }
+    }
+
+    if (curr.cumAlphaPP != null && prev.cumAlphaPP != null) {
+      const aDelta = curr.cumAlphaPP - prev.cumAlphaPP;
+      if (Math.abs(aDelta) >= 0.01) lines.push(`Alpha ${aDelta >= 0 ? '+' : ''}${aDelta.toFixed(1)}pp`);
+    }
+
+    const prevSig = new Set(prev.passingSignals || []);
+    const currSig = new Set(curr.passingSignals || []);
+    const newSigs = [...currSig].filter(t => !prevSig.has(t));
+    const goneSigs = [...prevSig].filter(t => !currSig.has(t));
+    if (newSigs.length) lines.push(`${newSigs.length} new signal${newSigs.length === 1 ? '' : 's'} (${newSigs.slice(0,3).join(', ')}${newSigs.length > 3 ? '…' : ''})`);
+    if (goneSigs.length) lines.push(`${goneSigs.length} signal${goneSigs.length === 1 ? '' : 's'} aged out (${goneSigs.slice(0,3).join(', ')}${goneSigs.length > 3 ? '…' : ''})`);
+
+    return lines.length ? lines : null;
+  }
+
+  function renderChangedRibbon() {
+    const ribbon = document.getElementById('changed-ribbon');
+    const textEl = document.getElementById('changed-ribbon-text');
+    const xBtn   = document.getElementById('changed-ribbon-x');
+    if (!ribbon || !textEl) return;
+
+    // Honor "dismissed today" preference
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (localStorage.getItem(CHANGED_DISMISS_KEY) === todayIso) {
+      ribbon.style.display = 'none';
+      return;
+    }
+
+    const prev = _loadChangedSnap();
+    const curr = _changedTodaySnapshot();
+    const lines = _diffSnapshots(prev, curr);
+
+    // Always update the snapshot for next visit
+    _saveChangedSnap(curr);
+
+    if (!prev) {
+      // First visit — friendly intro instead of empty ribbon
+      textEl.textContent = `First snapshot saved · ${curr.openPositions.length} positions · ${curr.passingSignals.length} active signals · come back tomorrow for a diff`;
+      ribbon.classList.remove('changed-ribbon--ok', 'changed-ribbon--warn', 'changed-ribbon--alert');
+      ribbon.classList.add('changed-ribbon--neutral');
+      ribbon.style.display = 'flex';
+    } else if (!lines) {
+      ribbon.style.display = 'none';
+      return;
+    } else {
+      textEl.textContent = lines.join(' · ');
+      // Tone — green if equity up, red if equity down meaningfully, neutral otherwise
+      const eqDelta = (curr.totalEquity || 0) - (prev.totalEquity || 0);
+      const tone = eqDelta > 0 ? 'ok' : eqDelta < -10 ? 'alert' : 'warn';
+      ribbon.classList.remove('changed-ribbon--ok', 'changed-ribbon--warn', 'changed-ribbon--alert', 'changed-ribbon--neutral');
+      ribbon.classList.add(`changed-ribbon--${tone}`);
+      ribbon.style.display = 'flex';
+    }
+
+    if (xBtn && !xBtn._wired) {
+      xBtn._wired = true;
+      xBtn.addEventListener('click', () => {
+        localStorage.setItem(CHANGED_DISMISS_KEY, new Date().toISOString().slice(0, 10));
+        ribbon.style.display = 'none';
+      });
+    }
+  }
+  window.renderChangedRibbon = renderChangedRibbon;
+
+  // =============================================
+  // RISK STRIP — concentration, sector tilt, conviction mix.
+  // Appended to the bottom of the Performance Dashboard grid as a separate row
+  // so the eye sees the upside numbers first, then the risk reality check.
+  // =============================================
+  function _renderRiskStrip(grid, totalEquity) {
+    if (!grid) return;
+    const positions = _sniperPositionsCache || [];
+    if (!positions.length || !totalEquity) return;
+
+    // Build position-by-position risk math. Use current value (price × shares) where available.
+    const enriched = positions.map(p => {
+      const value = (p.currentPrice || p.entryPrice || 0) * (p.shares || 0);
+      const sector = (p.sector || (typeof getCapTier === 'function' ? null : null)) || 'unknown';
+      const conviction = (p.conviction || '').toLowerCase();
+      return { ticker: p.ticker, value, sector, conviction };
+    });
+
+    // Concentration — top single position as % of equity
+    const top = [...enriched].sort((a, b) => b.value - a.value)[0];
+    const topPct = top ? (top.value / totalEquity) * 100 : 0;
+
+    // Sector tilt — largest sector share
+    const bySector = {};
+    enriched.forEach(p => { bySector[p.sector] = (bySector[p.sector] || 0) + p.value; });
+    const topSectorEntry = Object.entries(bySector).sort((a, b) => b[1] - a[1])[0];
+    const topSector = topSectorEntry ? topSectorEntry[0] : '—';
+    const topSectorPct = topSectorEntry ? (topSectorEntry[1] / totalEquity) * 100 : 0;
+
+    // Conviction mix — % of book in full-convergence (the highest-confidence label)
+    const fullConvVal = enriched.filter(p => /full|conv-3/.test(p.conviction)).reduce((s, p) => s + p.value, 0);
+    const fullConvPct = (fullConvVal / totalEquity) * 100;
+
+    // Total invested vs cash
+    const investedPct = (enriched.reduce((s, p) => s + p.value, 0) / totalEquity) * 100;
+
+    // Rules — flag breakers
+    const concRule = topPct > 25;       // single position > 25% of equity
+    const sectorRule = topSectorPct > 50; // single sector > 50%
+    const investedRule = investedPct > 90; // <10% cash buffer
+
+    const flag = (broken, ok = '✓', warn = '⚠') => broken ? `<span class="risk-flag bad">${warn}</span>` : `<span class="risk-flag good">${ok}</span>`;
+
+    // Append a single risk row spanning the grid
+    const card = document.createElement('div');
+    card.className = 'perf-risk-strip';
+    card.innerHTML = `
+      <div class="risk-cell ${concRule ? 'risk-cell--bad' : ''}">
+        <div class="risk-l">Top position</div>
+        <div class="risk-v">${escapeHtml(top ? top.ticker : '—')} <span class="risk-sub">${topPct.toFixed(1)}% of equity</span></div>
+        <div class="risk-rule">${flag(concRule)} rule: ≤25%</div>
+      </div>
+      <div class="risk-cell ${sectorRule ? 'risk-cell--bad' : ''}">
+        <div class="risk-l">Top sector</div>
+        <div class="risk-v">${escapeHtml(topSector)} <span class="risk-sub">${topSectorPct.toFixed(0)}%</span></div>
+        <div class="risk-rule">${flag(sectorRule)} rule: ≤50%</div>
+      </div>
+      <div class="risk-cell">
+        <div class="risk-l">Full-conviction share</div>
+        <div class="risk-v">${fullConvPct.toFixed(0)}%</div>
+        <div class="risk-rule">of invested capital</div>
+      </div>
+      <div class="risk-cell ${investedRule ? 'risk-cell--bad' : ''}">
+        <div class="risk-l">Invested</div>
+        <div class="risk-v">${investedPct.toFixed(0)}%</div>
+        <div class="risk-rule">${flag(investedRule)} rule: ≤90%</div>
+      </div>
+    `;
+    grid.appendChild(card);
+  }
+
+  // Performance attribution by signal source — answers "where is alpha coming from?"
+  // Splits realized P&L by source tag on each closed trade. A trade with multiple
+  // sources splits credit equally among them.
+  function _renderAttributionRow(grid) {
+    if (!grid) return;
+    const rep = _sniperReportCache || {};
+    const closed = (rep.bestTrades || []).concat(rep.worstTrades || []);
+    if (!closed.length) return;
+
+    const credit = {};
+    let totalAttributed = 0;
+    closed.forEach(t => {
+      const pnl = (t.realizedPnl != null) ? t.realizedPnl : (t.pnl != null ? t.pnl : 0);
+      const sources = Array.isArray(t.sources) && t.sources.length ? t.sources : ['manual'];
+      const slice = pnl / sources.length;
+      sources.forEach(s => { credit[s] = (credit[s] || 0) + slice; });
+      totalAttributed += pnl;
+    });
+
+    const rows = Object.entries(credit).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 5);
+    if (!rows.length) return;
+
+    const card = document.createElement('div');
+    card.className = 'perf-attribution';
+    const inner = rows.map(([src, val]) => {
+      const cls = val >= 0 ? 'bull' : 'bear';
+      const pct = totalAttributed !== 0 ? (val / Math.abs(totalAttributed)) * 100 : 0;
+      return `
+        <div class="attrib-row">
+          <span class="attrib-src">${escapeHtml(src)}</span>
+          <div class="attrib-bar"><div class="attrib-bar-fill ${cls}" style="width:${Math.min(100, Math.abs(pct)).toFixed(0)}%;"></div></div>
+          <span class="attrib-val ${cls}">${val >= 0 ? '+' : '−'}$${Math.abs(val).toFixed(2)}</span>
+        </div>
+      `;
+    }).join('');
+    card.innerHTML = `
+      <div class="attrib-head">
+        <div class="risk-l">Where alpha is coming from</div>
+        <div class="risk-rule">Realized P&L attributed by signal source · ${closed.length} closed trades</div>
+      </div>
+      <div class="attrib-list">${inner}</div>
+    `;
+    grid.appendChild(card);
+  }
+
+  // =============================================
+  // PERFORMANCE DASHBOARD — alpha + significance scorecard below the Sniper Board
+  // =============================================
+  function renderPerformanceDashboard() {
+    const grid = document.getElementById('perf-dash-grid');
+    const periodEl = document.getElementById('perf-dash-period');
+    const honestyEl = document.getElementById('perf-dash-honesty');
+    if (!grid) return;
+
+    const ps = _sniperSummaryCache || null;
+    const r  = _sniperReportCache || null;
+    const summary = (r && r.summary) || null;
+    const stats   = (r && r.statistics) || null;
+
+    if (!ps && !summary) {
+      grid.innerHTML = '<div style="color:var(--color-text-muted);padding:var(--space-4);font-family:var(--font-mono);font-size:12px;">Performance data unavailable.</div>';
+      if (periodEl) periodEl.textContent = '';
+      if (honestyEl) honestyEl.innerHTML = '';
+      return;
+    }
+
+    // Pull numbers preferring report.summary (richer) over portfolio.summary (basic)
+    const totalEquity   = (summary?.totalEquity ?? ps?.totalEquity) || 0;
+    const totalReturn   = (summary?.totalReturnPct ?? ps?.totalReturn) || 0;
+    const cash          = (ps?.cash) ?? 0;
+    const realizedPnl   = (summary?.realizedPnl ?? ps?.realizedPnl) || 0;
+    const unrealizedPnl = (summary?.unrealizedPnl ?? ps?.unrealizedPnl) || 0;
+    const cumAlpha      = summary?.cumulativeAlphaPP;
+    const avgAlpha      = summary?.avgAlphaPct;
+    const avgSpy        = summary?.avgSpyPct;
+    const winRate       = (summary?.hitRate ?? ps?.winRate);
+    const sharpe        = summary?.sharpe;
+    const sortino       = summary?.sortino;
+    const tradesClosed  = (summary?.tradesClosed ?? ps?.closedTrades) || 0;
+    const tradesOpen    = (summary?.tradesOpen ?? ps?.openPositions) || 0;
+    const startDate     = summary?.startDate;
+    const daysIn        = summary?.daysIntoExperiment;
+    const daysLeft      = summary?.daysRemaining;
+
+    const cls = (v) => (v == null) ? '' : (v >= 0 ? 'bullish' : 'bearish');
+    const fmtPp = (v) => v == null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(2)}pp`;
+    const fmtPct = (v) => v == null ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`;
+    const fmtMoney = (v) => v == null ? '—' : `$${Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+
+    if (periodEl) {
+      periodEl.textContent = startDate
+        ? `Day ${daysIn} of ${(daysIn || 0) + (daysLeft || 0)} · started ${startDate}`
+        : '';
+    }
+
+    // Six key cards — equity, total return, alpha vs SPY, realized P&L, unrealized P&L, win rate
+    grid.innerHTML = `
+      <div class="perf-card perf-card--lead">
+        <div class="perf-l">Total equity</div>
+        <div class="perf-v">${fmtMoney(totalEquity)}</div>
+        <div class="perf-sub">Cash ${fmtMoney(cash)}</div>
+      </div>
+      <div class="perf-card">
+        <div class="perf-l">Total return <button type="button" class="explain-q" data-explain="total-return" aria-label="Explain total return">?</button></div>
+        <div class="perf-v ${cls(totalReturn)}">${fmtPct(totalReturn)}</div>
+        <div class="perf-sub">vs starting capital</div>
+      </div>
+      <div class="perf-card perf-card--alpha">
+        <div class="perf-l">Alpha vs SPY <button type="button" class="explain-q" data-explain="alpha" aria-label="Explain alpha">?</button></div>
+        <div class="perf-v ${cls(cumAlpha)}">${cumAlpha == null ? '—' : (cumAlpha >= 0 ? '+' : '') + cumAlpha.toFixed(1) + 'pp'}</div>
+        <div class="perf-sub">${avgAlpha != null ? `${fmtPp(avgAlpha)}/trade · SPY avg ${fmtPp(avgSpy)}` : 'No closed trades yet'}</div>
+      </div>
+      <div class="perf-card">
+        <div class="perf-l">Realized P&L</div>
+        <div class="perf-v ${cls(realizedPnl)}">${realizedPnl >= 0 ? '+' : '−'}${fmtMoney(realizedPnl)}</div>
+        <div class="perf-sub">${tradesClosed} closed</div>
+      </div>
+      <div class="perf-card">
+        <div class="perf-l">Unrealized P&L</div>
+        <div class="perf-v ${cls(unrealizedPnl)}">${unrealizedPnl >= 0 ? '+' : '−'}${fmtMoney(unrealizedPnl)}</div>
+        <div class="perf-sub">${tradesOpen} open</div>
+      </div>
+      <div class="perf-card">
+        <div class="perf-l">Win rate · Sharpe</div>
+        <div class="perf-v">${winRate == null ? '—' : winRate.toFixed(0) + '%'}<span class="perf-v-sep">·</span>${sharpe == null ? '—' : sharpe.toFixed(2)}</div>
+        <div class="perf-sub">${sortino != null ? `Sortino ${sortino.toFixed(2)}` : ''}</div>
+      </div>
+    `;
+
+    // Risk strip — concentration, sector tilt, conviction mix.
+    // Computed from /paper/portfolio positions array which we cache in _sniperSummaryCache via the report fetch.
+    try { _renderRiskStrip(grid, totalEquity); } catch (e) { console.warn('Risk strip render failed', e); }
+
+    // Attribution row — which signal sources are pulling weight in your closed P&L.
+    try { _renderAttributionRow(grid); } catch (e) { console.warn('Attribution render failed', e); }
+
+    // Honesty / significance verdict — the most important single readout
+    if (honestyEl) {
+      if (!stats || stats.n == null) {
+        honestyEl.innerHTML = '';
+      } else {
+        const n = stats.n;
+        const t = stats.tStat;
+        const p = stats.pApprox;
+        const lo = stats.confidence95Low;
+        const hi = stats.confidence95High;
+        let verdict, tone;
+        if (n < 10) {
+          verdict = `n=${n} closed trades — directional read only. Need ~30 to call this real.`;
+          tone = 'warn';
+        } else if (p == null) {
+          verdict = `n=${n} — significance test unavailable.`;
+          tone = 'warn';
+        } else if (p < 0.05) {
+          verdict = `n=${n} · t=${t.toFixed(2)} · p≈${p.toFixed(2)} — alpha is statistically significant.`;
+          tone = 'ok';
+        } else if (p < 0.10) {
+          verdict = `n=${n} · t=${t.toFixed(2)} · p≈${p.toFixed(2)} — borderline. Suggestive but not conclusive.`;
+          tone = 'warn';
+        } else {
+          verdict = `n=${n} · t=${t.toFixed(2)} · p≈${p.toFixed(2)} — indistinguishable from luck so far.`;
+          tone = 'stale';
+        }
+        honestyEl.innerHTML = `
+          <div class="perf-honesty perf-honesty--${tone}">
+            <div class="perf-honesty-headline">${escapeHtml(verdict)}</div>
+            ${(lo != null && hi != null) ? `<div class="perf-honesty-ci">95% CI for true alpha: [${lo.toFixed(1)}, ${hi.toFixed(1)}]pp</div>` : ''}
+          </div>
+        `;
+      }
+    }
+  }
+  window.renderPerformanceDashboard = renderPerformanceDashboard;
+
+  // =============================================
+  // INTEL VIEW: HIDE NOISE BY DEFAULT
+  // =============================================
+  // Mark Intelligence as "clean" — Sniper Board and Performance Dashboard get the spotlight.
+  // The "More analysis" toggle reveals the long tail of advanced sections.
+  (function _markIntelClean() {
+    const wire = () => {
+      const view = document.getElementById('view-intelligence');
+      if (view && !view.classList.contains('intel-clean')) view.classList.add('intel-clean');
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire);
+    else wire();
+  })();
+
+  function renderTradeSignals() {
+    // Refresh portfolio + report context (cash, alpha, significance) then render the Sniper Board.
+    _refreshSniperContext().finally(() => {
+      try { renderSniperBoard(); } catch (e) { console.warn('Sniper render failed', e); }
+      try { renderPerformanceDashboard(); } catch (e) { console.warn('Perf dashboard render failed', e); }
+      try { fetchAttribution(); } catch (e) { console.warn('Attribution fetch failed', e); }
+      try { fetchRegimeRunner(); } catch (e) { console.warn('Regime runner fetch failed', e); }
+      try { fetchRegimeLab(); } catch (e) { console.warn('Regime Lab fetch failed', e); }
+      try { renderAlphaRead(); } catch (e) { console.warn('Alpha read render failed', e); }
+      try { renderChangedRibbon(); } catch (e) { console.warn('Changed ribbon render failed', e); }
+    });
+    // No-op the legacy grid below — kept for safety only.
+    const grid = document.getElementById('trade-signals-grid');
+    const countEl = document.getElementById('trade-signals-count');
+    if (false && grid) {
+      // Legacy renderer disabled — Sniper Board owns this section now.
+      if (!tradeSignalsData || tradeSignalsData.length === 0) {
+        grid.innerHTML = '';
+        if (countEl) countEl.textContent = '0 signals';
+        return;
+      }
+      const passing = tradeSignalsData.filter(s => s.passesFilter);
+      const filtered = tradeSignalsData.filter(s => !s.passesFilter);
+      if (countEl) countEl.textContent = `${passing.length} actionable · ${filtered.length} filtered`;
+      grid.innerHTML = [...passing, ...filtered].map(sig => {
       const isFiltered = !sig.passesFilter;
       const statusClass = sig.status.toLowerCase();
       const ez = sig.entryZone || {};
@@ -3376,6 +6472,7 @@ updateDataStatus(dataMode);
         </div>
       `;
     }).join('');
+    }
   }
 
 
@@ -4099,8 +7196,15 @@ updateDataStatus(dataMode);
     btn.addEventListener('click', () => {
       const isVisible = panel.style.display !== 'none';
       panel.style.display = isVisible ? 'none' : '';
+      // Also flip the Intelligence "clean" mode — when expanded, show all the
+      // noise sections; when collapsed, only Sniper Board + Performance Dashboard.
+      const view = document.getElementById('view-intelligence');
+      if (view) {
+        if (isVisible) view.classList.add('intel-clean');
+        else view.classList.remove('intel-clean');
+      }
       btn.setAttribute('aria-expanded', String(!isVisible));
-      btn.querySelector('.toggle-label').textContent = isVisible ? 'Show advanced analysis' : 'Hide advanced analysis';
+      btn.querySelector('.toggle-label').textContent = isVisible ? 'More analysis' : 'Less analysis';
       btn.querySelector('.toggle-chevron').style.transform = isVisible ? '' : 'rotate(180deg)';
       // Lazy-load decay calibration when section is expanded for the first time
       if (!isVisible && !panel._decayLoaded) {
@@ -4554,8 +7658,14 @@ updateDataStatus(dataMode);
 
   async function fetchHoldingsMonitor() {
     try {
-      const data = await fetchJSON(`${CGI_BIN}/api.py/holdings/monitor`);
+      // Fetch holdings exit-engine state + the paper portfolio summary in parallel
+      // so we can show cash, realized P&L, and total equity alongside open positions.
+      const [data, paper] = await Promise.all([
+        fetchJSON(`${CGI_BIN}/api.py/holdings/monitor`),
+        fetchJSON(`${CGI_BIN}/api.py/paper/portfolio`).catch(() => null),
+      ]);
       if (data && data.holdings !== undefined) {
+        if (paper && paper.summary) data.paperSummary = paper.summary;
         renderHoldingsMonitor(data);
       }
     } catch (e) {
@@ -4563,7 +7673,94 @@ updateDataStatus(dataMode);
     }
   }
 
+  // Render a compact "What to do with what you own" verdict list on the Today page.
+  // Pulls from the same holdings/monitor data the Holdings tab uses, so verdicts
+  // never disagree across views.
+  function renderTodayHoldings(data) {
+    const list = document.getElementById('today-holdings-list');
+    const hint = document.getElementById('today-holdings-hint');
+    if (!list) return;
+    const holdings = (data && data.holdings) || [];
+    if (!holdings.length) {
+      list.innerHTML = '<div class="today-holdings-empty">No open positions. The Sniper Board above will show new opportunities.</div>';
+      if (hint) hint.textContent = '';
+      return;
+    }
+    // Verdict mapping — use the exit-rules-engine output verbatim
+    const verdictFor = (h) => {
+      const sig = (h.exitSignal || '').toUpperCase();
+      if (sig === 'EXIT')     return { verb: 'Exit',     tone: 'exit'   };
+      if (sig === 'CONSIDER') return { verb: 'Trim',     tone: 'trim'   };
+      if (sig === 'WATCH')    return { verb: 'Watch',    tone: 'watch'  };
+      return                         { verb: 'Hold',     tone: 'hold'   };
+    };
+    const order = { exit: 0, trim: 1, watch: 2, hold: 3 };
+    const sorted = [...holdings].sort((a, b) => {
+      const va = verdictFor(a), vb = verdictFor(b);
+      const oa = order[va.tone] ?? 9, ob = order[vb.tone] ?? 9;
+      if (oa !== ob) return oa - ob;
+      return (b.unrealizedPnl || 0) - (a.unrealizedPnl || 0);
+    });
+
+    const counts = { exit: 0, trim: 0, watch: 0, hold: 0 };
+    sorted.forEach(h => { counts[verdictFor(h).tone]++; });
+
+    if (hint) {
+      const parts = [];
+      if (counts.exit) parts.push(`${counts.exit} EXIT`);
+      if (counts.trim) parts.push(`${counts.trim} TRIM`);
+      if (counts.watch) parts.push(`${counts.watch} WATCH`);
+      if (counts.hold) parts.push(`${counts.hold} HOLD`);
+      hint.textContent = parts.join(' · ');
+    }
+
+    list.innerHTML = sorted.map(h => {
+      const v = verdictFor(h);
+      const pnlCls = (h.unrealizedPnl || 0) >= 0 ? 'bull' : 'bear';
+      const pnlStr = `${h.unrealizedPnl >= 0 ? '+' : ''}$${Math.abs(h.unrealizedPnl || 0).toFixed(2)} · ${(h.unrealizedPct || 0) >= 0 ? '+' : ''}${(h.unrealizedPct || 0).toFixed(2)}%`;
+      const reasons = (h.exitReasons || []).slice(0, 2);
+      const reasonStr = reasons.length ? reasons.join(' · ') : (
+        v.tone === 'hold' ? 'No exit triggers — running'
+        : v.tone === 'watch' ? 'Approaching exit window'
+        : 'See Holdings for full thesis'
+      );
+      const ageStr = h.ageDays != null ? `${h.ageDays}d` : '';
+      const alphaStr = (h.alphaPct != null) ? `α ${h.alphaPct >= 0 ? '+' : ''}${h.alphaPct.toFixed(1)}pp` : '';
+      const meta = [ageStr, alphaStr].filter(Boolean).join(' · ');
+      return `
+        <div class="th-row th-row--${v.tone}" data-ticker="${escapeHtml(h.ticker || '')}" tabindex="0" role="button" aria-label="Open ${escapeHtml(h.ticker || '')} detail">
+          <span class="th-verb th-verb--${v.tone}">${v.verb}</span>
+          <span class="th-ticker">${escapeHtml(h.ticker || '')}</span>
+          <span class="th-reason">${escapeHtml(reasonStr)}</span>
+          <span class="th-meta">${escapeHtml(meta)}</span>
+          <span class="th-pnl th-pnl--${pnlCls}">${escapeHtml(pnlStr)}</span>
+        </div>
+      `;
+    }).join('');
+
+    // Wire row clicks once
+    if (!list._wiredClicks) {
+      list._wiredClicks = true;
+      list.addEventListener('click', (e) => {
+        const row = e.target.closest('.th-row[data-ticker]');
+        if (!row) return;
+        const ticker = row.dataset.ticker;
+        if (ticker && typeof openDetailByTicker === 'function') openDetailByTicker(ticker);
+      });
+      list.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        const row = e.target.closest('.th-row[data-ticker]');
+        if (!row) return;
+        e.preventDefault();
+        const ticker = row.dataset.ticker;
+        if (ticker && typeof openDetailByTicker === 'function') openDetailByTicker(ticker);
+      });
+    }
+  }
+
   function renderHoldingsMonitor(data) {
+    // Side-effect: also refresh the compact "Today" verdict list on the Intelligence view.
+    try { renderTodayHoldings(data); } catch (e) { console.warn('Today holdings render failed', e); }
     const holdings = data.holdings || [];
     const s = data.summary || {};
 
@@ -4628,20 +7825,45 @@ updateDataStatus(dataMode);
         if (viewTotals) viewTotals.innerHTML = '';
       } else {
         viewEmpty.style.display = 'none';
-        // Totals strip across all holdings
+        // Totals strip across all holdings.
+        // Prefer the server's full portfolio summary (cash + realized P&L + total
+        // equity) when available; fall back to position-only math otherwise.
         const totalUnreal = holdings.reduce((a, h) => a + (h.unrealizedPnl || 0), 0);
         const totalValue  = holdings.reduce((a, h) => a + ((h.currentPrice || h.entryPrice || 0) * (h.shares || 0)), 0);
         const totalCost   = holdings.reduce((a, h) => a + ((h.entryPrice || 0) * (h.shares || 0)), 0);
-        const portReturn  = totalCost > 0 ? (totalUnreal / totalCost) * 100 : 0;
-        const retCls  = totalUnreal >= 0 ? 'bullish' : 'bearish';
+        const ps = data.paperSummary || null;
+        const cash         = ps ? (ps.cash || 0) : null;
+        const realizedPnl  = ps ? (ps.realizedPnl || 0) : null;
+        const totalEquity  = ps ? (ps.totalEquity || (cash || 0) + totalValue) : null;
+        const totalReturn  = ps ? (ps.totalReturn || 0) : null;
+        const closedCount  = ps ? (ps.closedTrades || 0) : null;
+        const winRate      = ps ? ps.winRate : null;
+        const portReturn   = totalCost > 0 ? (totalUnreal / totalCost) * 100 : 0;
+        const unrealCls    = totalUnreal >= 0 ? 'bullish' : 'bearish';
+        const realCls      = (realizedPnl || 0) >= 0 ? 'bullish' : 'bearish';
+        const totalCls     = (totalReturn || 0) >= 0 ? 'bullish' : 'bearish';
         if (viewTotals) {
-          viewTotals.innerHTML = `
-            <div class="hv-total-card"><div class="hv-total-label">Positions</div><div class="hv-total-value">${holdings.length}</div></div>
-            <div class="hv-total-card"><div class="hv-total-label">Cost basis</div><div class="hv-total-value">$${totalCost.toFixed(2)}</div></div>
-            <div class="hv-total-card"><div class="hv-total-label">Current value</div><div class="hv-total-value">$${totalValue.toFixed(2)}</div></div>
-            <div class="hv-total-card"><div class="hv-total-label">Unrealized P&L</div><div class="hv-total-value ${retCls}">${totalUnreal >= 0 ? '+' : ''}$${Math.abs(totalUnreal).toFixed(2)}</div></div>
-            <div class="hv-total-card"><div class="hv-total-label">Return</div><div class="hv-total-value ${retCls}">${portReturn >= 0 ? '+' : ''}${portReturn.toFixed(2)}%</div></div>
-          `;
+          // When we have the full summary, show portfolio-level numbers up front
+          // and keep the position-only numbers as a secondary row.
+          if (ps) {
+            viewTotals.innerHTML = `
+              <div class="hv-total-card"><div class="hv-total-label">Total equity</div><div class="hv-total-value">$${totalEquity.toLocaleString(undefined,{maximumFractionDigits:2})}</div></div>
+              <div class="hv-total-card"><div class="hv-total-label">Total return</div><div class="hv-total-value ${totalCls}">${totalReturn >= 0 ? '+' : ''}${totalReturn.toFixed(2)}%</div></div>
+              <div class="hv-total-card"><div class="hv-total-label">Cash</div><div class="hv-total-value">$${cash.toLocaleString(undefined,{maximumFractionDigits:2})}</div></div>
+              <div class="hv-total-card"><div class="hv-total-label">Realized P&L</div><div class="hv-total-value ${realCls}" title="${closedCount || 0} closed trade${closedCount===1?'':'s'}${winRate!=null?` · ${winRate.toFixed(0)}% win rate`:''}">${realizedPnl >= 0 ? '+' : ''}$${Math.abs(realizedPnl).toLocaleString(undefined,{maximumFractionDigits:2})}<span class="hv-total-sub">${closedCount || 0} closed</span></div></div>
+              <div class="hv-total-card"><div class="hv-total-label">Open positions</div><div class="hv-total-value">${holdings.length}<span class="hv-total-sub">$${totalValue.toLocaleString(undefined,{maximumFractionDigits:2})} value</span></div></div>
+              <div class="hv-total-card"><div class="hv-total-label">Unrealized P&L</div><div class="hv-total-value ${unrealCls}">${totalUnreal >= 0 ? '+' : ''}$${Math.abs(totalUnreal).toFixed(2)}<span class="hv-total-sub">${portReturn >= 0 ? '+' : ''}${portReturn.toFixed(2)}% on cost</span></div></div>
+            `;
+          } else {
+            // Fallback: position-only view (no server summary available)
+            viewTotals.innerHTML = `
+              <div class="hv-total-card"><div class="hv-total-label">Positions</div><div class="hv-total-value">${holdings.length}</div></div>
+              <div class="hv-total-card"><div class="hv-total-label">Cost basis</div><div class="hv-total-value">$${totalCost.toFixed(2)}</div></div>
+              <div class="hv-total-card"><div class="hv-total-label">Current value</div><div class="hv-total-value">$${totalValue.toFixed(2)}</div></div>
+              <div class="hv-total-card"><div class="hv-total-label">Unrealized P&L</div><div class="hv-total-value ${unrealCls}">${totalUnreal >= 0 ? '+' : ''}$${Math.abs(totalUnreal).toFixed(2)}</div></div>
+              <div class="hv-total-card"><div class="hv-total-label">Return</div><div class="hv-total-value ${unrealCls}">${portReturn >= 0 ? '+' : ''}${portReturn.toFixed(2)}%</div></div>
+            `;
+          }
         }
         viewGrid.innerHTML = holdings.map(h => _renderHoldingCard(h)).join('');
         // Make each holding card clickable to open the ticker detail (research + news)
@@ -6030,6 +9252,83 @@ updateDataStatus(dataMode);
       `<div class="tr-stat"><div class="tr-stat-label">${k}</div><div class="tr-stat-val">${v}</div></div>`
     ).join('');
 
+    // ===== M&A SNAPSHOT =====
+    // The view a banker actually wants: EV multiples, leverage, FCF yield, ownership.
+    // Each cell carries a small color cue (green=cheap/strong, red=expensive/weak, neutral=normal).
+    const _evMultColor = (mult, lo, hi) => {
+      if (mult === null || mult === undefined) return '';
+      if (mult <= lo) return 'mna-good';
+      if (mult >= hi) return 'mna-bad';
+      return 'mna-ok';
+    };
+    const _leverageColor = (lev) => {
+      if (lev === null || lev === undefined) return '';
+      if (lev < 0)   return 'mna-good';   // net cash
+      if (lev <= 2)  return 'mna-good';
+      if (lev <= 4)  return 'mna-ok';
+      return 'mna-bad';
+    };
+
+    // Net debt formatting: show "Net Cash" if negative, prefix '-' otherwise
+    const netDebt = q.netDebt;
+    const netDebtStr = (netDebt === null || netDebt === undefined) ? '—'
+      : netDebt < 0 ? `Net Cash ${_fmtLargeNum(-netDebt)}`
+      : `${_fmtLargeNum(netDebt)}`;
+    const netDebtCls = (netDebt === null || netDebt === undefined) ? '' : (netDebt < 0 ? 'mna-good' : '');
+
+    const mnaCells = [
+      // Valuation row — what a buyer pays
+      { row: 'val', label: 'Enterprise Value', val: _fmtLargeNum(q.enterpriseValue) },
+      { row: 'val', label: 'EV / EBITDA', val: q.evToEbitda != null ? `${q.evToEbitda.toFixed(1)}x` : '—', cls: _evMultColor(q.evToEbitda, 8, 18) },
+      { row: 'val', label: 'EV / Revenue', val: q.evToRevenue != null ? `${q.evToRevenue.toFixed(2)}x` : '—', cls: _evMultColor(q.evToRevenue, 2, 8) },
+      { row: 'val', label: 'P / B', val: q.priceToBook != null ? `${q.priceToBook.toFixed(2)}x` : '—' },
+      { row: 'val', label: 'P / S', val: q.priceToSales != null ? `${q.priceToSales.toFixed(2)}x` : '—' },
+      { row: 'val', label: 'PEG', val: q.pegRatio != null ? `${q.pegRatio.toFixed(2)}x` : '—', cls: _evMultColor(q.pegRatio, 1, 2) },
+
+      // Operating & balance sheet — leverage, cash flow, returns
+      { row: 'op', label: 'EBITDA', val: _fmtLargeNum(q.ebitda) },
+      { row: 'op', label: 'EBITDA Margin', val: _fmtPct(q.ebitdaMargins) },
+      { row: 'op', label: 'Net Debt', val: netDebtStr, cls: netDebtCls },
+      { row: 'op', label: 'Net Debt / EBITDA', val: q.netDebtToEbitda != null ? `${q.netDebtToEbitda.toFixed(1)}x` : '—', cls: _leverageColor(q.netDebtToEbitda) },
+      { row: 'op', label: 'FCF Yield', val: q.fcfYield != null ? `${(q.fcfYield * 100).toFixed(1)}%` : '—', cls: q.fcfYield > 0.06 ? 'mna-good' : '' },
+      { row: 'op', label: 'Op. Cashflow', val: _fmtLargeNum(q.operatingCashflow) },
+      { row: 'op', label: 'ROE', val: _fmtPct(q.returnOnEquity) },
+      { row: 'op', label: 'ROA', val: _fmtPct(q.returnOnAssets) },
+
+      // Ownership & structure — who owns it, can a deal happen
+      { row: 'own', label: 'Insider Ownership', val: _fmtPct(q.heldPercentInsiders) },
+      { row: 'own', label: 'Institutional Own.', val: _fmtPct(q.heldPercentInstitutions) },
+      { row: 'own', label: 'Shares O/S', val: _fmtLargeNum(q.sharesOutstanding) },
+      { row: 'own', label: 'Float', val: _fmtLargeNum(q.floatShares) },
+      { row: 'own', label: 'Book Value', val: q.bookValue != null ? `$${_fmtNum(q.bookValue)}` : '—' },
+      { row: 'own', label: 'Earnings Growth', val: _fmtPct(q.earningsGrowth) },
+    ];
+
+    const _mnaRowHtml = (rowKey, title) => {
+      const cells = mnaCells.filter(c => c.row === rowKey);
+      return `
+        <div class="mna-row">
+          <div class="mna-row-label">${title}</div>
+          <div class="mna-cells">
+            ${cells.map(c => `
+              <div class="mna-cell">
+                <div class="mna-cell-l">${c.label}</div>
+                <div class="mna-cell-v ${c.cls || ''}">${c.val}</div>
+              </div>`).join('')}
+          </div>
+        </div>
+      `;
+    };
+
+    const mnaSnapshotHtml = `
+      <div class="tr-section tr-mna">
+        <div class="tr-section-label">M&amp;A Snapshot <span class="mna-section-hint">— banker-grade fundamentals; color = cheap/normal/expensive</span></div>
+        ${_mnaRowHtml('val', 'Valuation')}
+        ${_mnaRowHtml('op',  'Operating & Balance Sheet')}
+        ${_mnaRowHtml('own', 'Ownership & Structure')}
+      </div>
+    `;
+
     // ---- Business description (from live Yahoo profile, longer than our curated one) ----
     let businessHtml = '';
     if (q.businessSummary) {
@@ -6084,6 +9383,8 @@ updateDataStatus(dataMode);
         </div>
 
         ${rangeBar}
+
+        ${mnaSnapshotHtml}
 
         <div class="tr-section">
           <div class="tr-section-label">Key Financials</div>
@@ -6648,7 +9949,32 @@ updateDataStatus(dataMode);
   // EVENT LISTENERS
   // =============================================
 
+  // Hash router — lets external links (e.g. MassCap Hub quick-actions) deep-link
+  // into a specific view. Examples:
+  //   http://localhost:8765/#view=holdings
+  //   http://localhost:8765/#view=alpha-edge
+  function _applyHashView() {
+    const hash = (location.hash || '').replace(/^#/, '');
+    if (!hash) return;
+    // Parse "view=foo" or just "foo"
+    let view = null;
+    if (hash.includes('=')) {
+      const params = new URLSearchParams(hash);
+      view = params.get('view');
+    } else {
+      view = hash;
+    }
+    if (!view) return;
+    const btn = document.querySelector(`[data-view="${view}"]`);
+    if (btn && btn.click) btn.click();
+  }
+
   function setupEventListeners() {
+    // Apply any incoming hash before view buttons are wired up below
+    // (the click handler also gets attached, so future hash changes work too).
+    setTimeout(_applyHashView, 0);
+    window.addEventListener('hashchange', _applyHashView);
+
     // View switcher
     document.querySelectorAll('[data-view]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -7075,66 +10401,49 @@ updateDataStatus(dataMode);
       return;
     }
 
-    // ---- Ticker link — navigate to detail if in convergenceData, else modal ----
+    // Universal: any ticker click in Alpha Edge opens the FULL detail page
+    // (convergence breakdown + score + Yahoo quote + news + chart). This replaces
+    // the cramped Alpha drill modal — same data, lots more room.
+    const _gotoDetail = (ticker) => {
+      if (!ticker) return;
+      if (typeof openDetailByTicker === 'function') openDetailByTicker(ticker);
+      else if (typeof openDetail === 'function') openDetail(ticker);
+    };
+
+    // ---- Ticker link ----
     const tickerLink = e.target.closest('.ticker-link');
     if (tickerLink) {
       e.stopPropagation();
-      const ticker = tickerLink.dataset.ticker;
-      if (!ticker) return;
-      if (convergenceData.find(c => c.ticker === ticker)) {
-        openDetail(ticker);
-      } else {
-        openAlphaModal(ticker, null, null);
-      }
+      _gotoDetail(tickerLink.dataset.ticker);
       return;
     }
 
     // ---- Alpha signal cards ----
     const signalCard = e.target.closest('.alpha-signal-card');
-    if (signalCard) {
-      const ticker = signalCard.dataset.ticker;
-      if (ticker) openAlphaModal(ticker, null, null);
-      return;
-    }
+    if (signalCard) { _gotoDetail(signalCard.dataset.ticker); return; }
 
     // ---- Nexus table rows ----
     const nexusTr = e.target.closest('#nexus-tbody tr');
-    if (nexusTr) {
-      const ticker = nexusTr.dataset.ticker;
-      if (ticker) openAlphaModal(ticker, 'nexus', null);
-      return;
-    }
+    if (nexusTr) { _gotoDetail(nexusTr.dataset.ticker); return; }
 
     // ---- Cluster table rows ----
     const clusterTr = e.target.closest('#cluster-tbody tr');
-    if (clusterTr) {
-      const ticker = clusterTr.dataset.ticker;
-      if (ticker) openAlphaModal(ticker, 'cluster', null);
-      return;
-    }
+    if (clusterTr) { _gotoDetail(clusterTr.dataset.ticker); return; }
 
     // ---- OBBBA cards ----
     const obbbaCard = e.target.closest('.obbba-card');
-    if (obbbaCard) {
-      const ticker = obbbaCard.dataset.ticker;
-      if (ticker) openAlphaModal(ticker, 'obbba', null);
-      return;
-    }
+    if (obbbaCard) { _gotoDetail(obbbaCard.dataset.ticker); return; }
 
     // ---- Delay table rows ----
     const delayTr = e.target.closest('#delay-tbody tr');
-    if (delayTr) {
-      const ticker = delayTr.dataset.ticker;
-      if (ticker) openAlphaModal(ticker, 'delay', null);
-      return;
-    }
+    if (delayTr) { _gotoDetail(delayTr.dataset.ticker); return; }
 
     // ---- Anomaly cards ----
     const anomalyCard = e.target.closest('.anomaly-card');
     if (anomalyCard) {
       const ticker = anomalyCard.dataset.ticker
         || (anomalyCard.querySelector('.anomaly-ticker-tag') && anomalyCard.querySelector('.anomaly-ticker-tag').dataset.ticker);
-      if (ticker) openAlphaModal(ticker, 'anomaly', null);
+      _gotoDetail(ticker);
       return;
     }
   }
@@ -7206,6 +10515,8 @@ updateDataStatus(dataMode);
     pmExpressionsMeta: null,
     mergerArbDeals: [],
     mergerArbSummary: null,
+    cot: [],
+    cotConfluences: [],
   };
   let alphaEdgeLoaded = false;
 
@@ -7257,13 +10568,15 @@ updateDataStatus(dataMode);
 
   async function loadAlphaEdgeData() {
     try {
-      const [nexusResult, clusterResult, obbbaResult, delayResult, pmResult, arbResult] = await Promise.allSettled([
+      const [nexusResult, clusterResult, obbbaResult, delayResult, pmResult, arbResult, cotResult, confResult] = await Promise.allSettled([
         fetchJSON(`${CGI_BIN}/api.py/committee-nexus?limit=100`),
         fetchJSON(`${CGI_BIN}/api.py/cluster-buys?limit=50`),
         fetchJSON(`${CGI_BIN}/api.py/obbba-beneficiaries?limit=50`),
         fetchJSON(`${CGI_BIN}/api.py/filing-delay-flags?limit=100`),
         fetchJSON(`${CGI_BIN}/api.py/pm-expressions?limit=30`),
         fetchJSON(`${CGI_BIN}/api.py/merger-arb`),
+        fetchJSON(`${CGI_BIN}/api.py/commodities/cot`),
+        fetchJSON(`${CGI_BIN}/api.py/commodities/cross-asset`),
       ]);
 
       if (nexusResult.status === 'fulfilled' && nexusResult.value?.nexus) {
@@ -7286,6 +10599,12 @@ updateDataStatus(dataMode);
         alphaEdgeData.mergerArbDeals = arbResult.value.deals || [];
         alphaEdgeData.mergerArbSummary = arbResult.value.summary || null;
       }
+      if (cotResult.status === 'fulfilled' && cotResult.value) {
+        alphaEdgeData.cot = cotResult.value.cot || [];
+      }
+      if (confResult.status === 'fulfilled' && confResult.value) {
+        alphaEdgeData.cotConfluences = confResult.value.confluences || [];
+      }
 
       alphaEdgeLoaded = true;
     } catch (e) {
@@ -7298,6 +10617,16 @@ updateDataStatus(dataMode);
   // =============================================
 
   function openAlphaModal(ticker, highlightSource, highlightDetail) {
+    // KILL SWITCH: the cramped Alpha drill modal was never useful — reroute every
+    // caller (legacy and current) to the full ticker detail page, which has the
+    // real convergence breakdown + Yahoo Finance quote + news + chart.
+    if (typeof openDetailByTicker === 'function') {
+      try { openDetailByTicker(ticker); return; } catch (_) { /* fall through */ }
+    }
+    if (typeof openDetail === 'function') {
+      try { openDetail(ticker); return; } catch (_) { /* fall through */ }
+    }
+    // Last-resort fallback (should not be reached): legacy drill modal.
     const backdrop = document.getElementById('alpha-modal-backdrop');
     const modal    = document.getElementById('alpha-drill-modal');
     const tickerEl = document.getElementById('alpha-modal-ticker');
@@ -7538,6 +10867,7 @@ updateDataStatus(dataMode);
     normalizeAlphaEdgeData();
 
     try { renderPmExpressions(); } catch (e) { console.warn('Alpha Edge: PM expressions render failed', e); }
+    try { renderCommoditiesCot(); } catch (e) { console.warn('Alpha Edge: COT render failed', e); }
     try { renderMergerArb(); } catch (e) { console.warn('Alpha Edge: merger arb render failed', e); }
     try { renderAlphaSignalsFeed(); } catch (e) { console.warn('Alpha Edge: signals feed render failed', e); }
     try { renderNexusTable(); } catch (e) { console.warn('Alpha Edge: nexus render failed', e); }
@@ -7625,6 +10955,95 @@ updateDataStatus(dataMode);
       </div>`;
     }).join('');
   }
+
+  // =============================================================
+  // COMMODITIES — CFTC COT positioning + cross-asset confluence
+  // =============================================================
+  function renderCommoditiesCot() {
+    const grid = document.getElementById('cot-grid');
+    const conf = document.getElementById('cot-confluences');
+    const meta = document.getElementById('cot-meta');
+    if (!grid || !conf) return;
+
+    const cot = alphaEdgeData.cot || [];
+    const confs = alphaEdgeData.cotConfluences || [];
+
+    if (meta) {
+      const extremes = cot.filter(c => c.commercialSignal || c.specSignal).length;
+      const reportDate = cot.length ? cot[0].reportDate : '—';
+      meta.innerHTML = `${cot.length} contracts tracked · ${extremes} at positioning extreme · ${confs.length} cross-asset confluence${confs.length===1?'':'s'} · latest CFTC report ${reportDate}`;
+    }
+
+    // Confluences (top of section, only when present)
+    if (!confs.length) {
+      conf.innerHTML = '';
+    } else {
+      conf.innerHTML = `<div class="arb-section-h" style="margin-bottom:var(--space-2)">Multi-asset confluences (commodity positioning + equity convergence)</div>` +
+        confs.map(c => {
+          const dir = c.direction || 'bullish';
+          const eqs = (c.matchedEquities||[]).map(e =>
+            `<span class="cot-eq-chip" title="${escapeHtml((e.sources||[]).join(', '))}"><strong>${e.ticker}</strong><span class="eq-score">${(+e.score).toFixed(1)}</span></span>`
+          ).join('');
+          const etfs = (c.tradableETFs||[]).map(t => `<span class="cot-etf-chip">${t}</span>`).join('');
+          const cs = c.commoditySignal || {};
+          const commPct = cs.commercialPercentile != null ? `${cs.commercialPercentile.toFixed(0)}th pctl commercials` : '';
+          return `<div class="cot-conf-card ${dir}">
+            <div class="cot-conf-head">
+              <div>
+                <span class="cot-conf-name">${escapeHtml(c.commodity)}</span>
+                <span class="cot-conf-dir ${dir}" style="margin-left:8px">${dir.toUpperCase()}</span>
+              </div>
+              <span class="cot-conf-score">score ${(+c.convergenceScore).toFixed(1)}</span>
+            </div>
+            <div class="cot-conf-thesis">${escapeHtml(c.thesis||'')}</div>
+            <div class="cot-conf-eqs"><span class="cot-conf-label">Equity confirms</span>${eqs}</div>
+            <div class="cot-conf-etfs" style="margin-top:6px"><span class="cot-conf-label">Tradable ETFs</span>${etfs}</div>
+            <div style="margin-top:6px; font-size:11px; color:var(--color-text-muted); font-family:var(--font-mono);">${escapeHtml(commPct)}</div>
+          </div>`;
+        }).join('');
+    }
+
+    // All COT extremes (compact cards)
+    if (!cot.length) {
+      grid.innerHTML = '<div style="color:var(--color-text-muted);padding:var(--space-6);text-align:center;font-family:var(--font-mono);font-size:var(--text-sm);">No COT data — CFTC API may be temporarily unreachable.</div>';
+      return;
+    }
+
+    grid.innerHTML = cot.map(c => {
+      const cs = c.commercialSignal;
+      const ss = c.specSignal;
+      const cardClass = cs ? `signal-${cs.direction}` : (ss ? 'signal-neutral' : 'signal-neutral');
+      const commPct = c.commercialPercentile;
+      const specPct = c.specPercentile;
+      const commPctCls = commPct >= 80 ? 'extreme-bull' : (commPct <= 20 ? 'extreme-bear' : '');
+      const specPctCls = specPct >= 80 ? 'extreme-bear' : (specPct <= 20 ? 'extreme-bull' : ''); // contrarian
+
+      const signalText = cs
+        ? `Commercials ${cs.direction} — ${commPct.toFixed(0)}th percentile (${cs.strength.toFixed(0)} strength)`
+        : ss ? `Specs crowded ${ss.direction === 'bullish' ? 'short → contrarian buy' : 'long → contrarian sell'}` : 'No extreme positioning';
+      const signalCls = cs ? cs.direction : (ss ? ss.direction : 'neutral');
+
+      const etfs = (c.etfs || []).slice(0, 4).map(t => `<span class="cot-etf-chip">${t}</span>`).join('');
+
+      return `<div class="cot-card ${cardClass}">
+        <div class="cot-card-head">
+          <span class="cot-card-name">${escapeHtml(c.label)}</span>
+          <span class="cot-card-date">${escapeHtml(c.reportDate||'')}</span>
+        </div>
+        <div class="cot-bars">
+          <span class="cot-bars-label">Commercials</span>
+          <div class="cot-bar-track"><div class="cot-bar-fill"></div><div class="cot-bar-marker" style="left:${commPct}%"></div></div>
+          <span class="cot-bars-pct ${commPctCls}">${commPct.toFixed(0)}</span>
+          <span class="cot-bars-label">Specs</span>
+          <div class="cot-bar-track"><div class="cot-bar-fill"></div><div class="cot-bar-marker" style="left:${specPct}%"></div></div>
+          <span class="cot-bars-pct ${specPctCls}">${specPct.toFixed(0)}</span>
+        </div>
+        <div class="cot-card-signal ${signalCls}">${escapeHtml(signalText)}</div>
+        ${etfs ? `<div class="cot-card-etfs">${etfs}</div>` : ''}
+      </div>`;
+    }).join('');
+  }
+
 
   // =============================================================
   // Merger Arb — Pending deals with rich thesis context

@@ -1,0 +1,2223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Atelier · MassCap</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><defs><linearGradient id='cov' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%237a1f2b'/><stop offset='1' stop-color='%234a0d18'/></linearGradient><linearGradient id='pg' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='%23fbf3df'/><stop offset='1' stop-color='%23ecdcb6'/></linearGradient><linearGradient id='gold' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%23e8c474'/><stop offset='1' stop-color='%23b88a2c'/></linearGradient></defs><rect width='64' height='64' rx='14' fill='%23f4ecd8'/><path d='M10 14 L32 10 L54 14 L54 52 L32 49 L10 52 Z' fill='url(%23cov)'/><path d='M14 16 L32 13 L32 50 L14 51 Z' fill='url(%23pg)'/><path d='M50 16 L32 13 L32 50 L50 51 Z' fill='url(%23pg)'/><path d='M18 22 L29 20.5 M18 27 L29 25.5 M18 32 L29 30.5 M18 37 L27 35.8 M35 20.5 L46 22 M35 25.5 L46 27 M35 30.5 L46 32 M35 35.8 L44 37' stroke='%238a5a2b' stroke-width='0.7' stroke-linecap='round' opacity='0.55'/><path d='M32 10 L32 50' stroke='url(%23gold)' stroke-width='1.4'/><circle cx='32' cy='30' r='2.4' fill='url(%23gold)'/></svg>" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=Crimson+Pro:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #f4ecd8;
+    --bg-deep: #ebdec0;
+    --paper: #fbf6e8;
+    --paper-shadow: rgba(74, 52, 24, 0.08);
+    --panel: rgba(255, 251, 240, 0.92);
+    --ink: #1c1612;
+    --ink-soft: #3a2f25;
+    --muted: #7a6b56;
+    --muted-soft: #a89875;
+    --line: rgba(122, 90, 43, 0.18);
+    --line-soft: rgba(122, 90, 43, 0.10);
+    --cognac: #8a4a1f;
+    --cognac-deep: #5c2f12;
+    --burgundy: #7a1f2b;
+    --burgundy-deep: #4a0d18;
+    --gold: #b88a2c;
+    --gold-light: #e8c474;
+    --gold-soft: rgba(184, 138, 44, 0.12);
+    --ok: #4a7a3a;
+    --warn: #a87a1a;
+    --font-display: 'Instrument Serif', Georgia, serif;
+    --font-body: 'Crimson Pro', Georgia, 'Iowan Old Style', serif;
+    --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    font-family: var(--font-body);
+    background: var(--bg);
+    color: var(--ink);
+    font-size: 16px;
+    line-height: 1.55;
+    position: relative;
+    overflow: hidden;
+  }
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(55% 40% at 12% 8%, rgba(184,138,44,0.16), transparent 65%),
+      radial-gradient(45% 35% at 88% 18%, rgba(122,31,43,0.10), transparent 65%),
+      radial-gradient(50% 40% at 80% 92%, rgba(138,74,31,0.14), transparent 65%);
+    filter: blur(40px);
+  }
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    opacity: 0.04;
+    background-image: url("data:image/svg+xml;utf8,<svg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
+  }
+  button, input, textarea, select {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
+  }
+  textarea { line-height: 1.65; }
+  .app {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    height: 100vh;
+  }
+  header {
+    background: linear-gradient(180deg, rgba(255,251,240,0.88) 0%, rgba(255,251,240,0.72) 100%);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--line);
+    padding: 18px 36px 0;
+    position: relative;
+  }
+  header::after {
+    content: '';
+    position: absolute;
+    left: 36px;
+    right: 36px;
+    bottom: -1px;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--gold) 50%, transparent);
+    opacity: 0.5;
+  }
+  .title-row {
+    display: flex;
+    align-items: baseline;
+    gap: 18px;
+    flex-wrap: wrap;
+  }
+  .title-row h1 {
+    font-family: var(--font-display);
+    font-size: 38px;
+    margin: 0;
+    font-weight: 400;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+    line-height: 1;
+  }
+  .title-row .divider {
+    width: 1px;
+    height: 26px;
+    background: var(--line);
+    margin: 0 4px;
+  }
+  .title-row input.proj-name {
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid transparent;
+    padding: 6px 4px;
+    min-width: 280px;
+    font-family: var(--font-display);
+    font-size: 28px;
+    font-style: italic;
+    color: var(--ink-soft);
+    transition: border-color 0.2s ease;
+  }
+  .title-row input.proj-name::placeholder { color: var(--muted-soft); }
+  .title-row input.proj-name:hover { border-bottom-color: var(--line); }
+  .title-row input.proj-name:focus {
+    outline: none;
+    border-bottom-color: var(--gold);
+  }
+  .powered-by {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    text-decoration: none;
+    color: var(--muted);
+    font-family: var(--font-ui);
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.18em;
+    font-weight: 600;
+    padding: 4px 8px 4px 4px;
+    border-radius: 6px;
+    margin: 0 0 12px -4px;
+    transition: color 0.18s ease, background 0.18s ease;
+    width: fit-content;
+  }
+  .powered-by:hover { color: var(--ink-soft); background: var(--gold-soft); }
+  .powered-by .powered-label { color: var(--muted-soft); font-weight: 500; }
+  .powered-mark {
+    width: 20px; height: 20px;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 6px;
+    background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 60%, #ec4899 100%);
+    color: #fff;
+    box-shadow: 0 2px 6px rgba(99,102,241,0.30), inset 0 1px 0 rgba(255,255,255,0.25);
+    flex-shrink: 0;
+  }
+  .powered-mark svg { width: 12px; height: 12px; }
+  .powered-name {
+    font-family: var(--font-display);
+    font-size: 14px;
+    font-weight: 400;
+    text-transform: none;
+    letter-spacing: 0;
+    color: var(--ink-soft);
+  }
+
+  /* Project tabs strip */
+  .project-strip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 14px -4px 0;
+    padding: 4px 4px 0;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .project-strip::-webkit-scrollbar { height: 6px; }
+  .project-strip::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+  .project-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 16px 11px;
+    border: 1px solid transparent;
+    border-bottom: none;
+    border-radius: 9px 9px 0 0;
+    background: transparent;
+    cursor: pointer;
+    color: var(--muted);
+    font-family: var(--font-ui);
+    font-size: 12.5px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+    position: relative;
+    top: 1px;
+  }
+  .project-tab:hover { color: var(--ink-soft); background: var(--gold-soft); }
+  .project-tab.active {
+    background: var(--panel);
+    border-color: var(--line);
+    color: var(--ink);
+    font-weight: 600;
+    box-shadow: 0 -2px 6px rgba(74,52,24,0.04);
+  }
+  .project-tab .ptype {
+    font-family: var(--font-ui);
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.16em;
+    color: var(--cognac);
+    font-weight: 700;
+    padding: 2px 6px;
+    background: var(--gold-soft);
+    border-radius: 3px;
+  }
+  .project-tab .pclose {
+    background: transparent;
+    border: none;
+    color: var(--muted-soft);
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+    padding: 0;
+    margin-left: 4px;
+    opacity: 0;
+    transition: opacity 0.18s ease, color 0.18s ease;
+  }
+  .project-tab:hover .pclose { opacity: 1; }
+  .project-tab .pclose:hover { color: var(--burgundy); }
+  .project-add {
+    background: transparent;
+    border: 1px dashed var(--line);
+    color: var(--muted);
+    font-family: var(--font-ui);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 8px 14px;
+    border-radius: 8px;
+    cursor: pointer;
+    margin: 0 4px 4px;
+    transition: border-color 0.18s ease, color 0.18s ease, background 0.18s ease;
+    flex-shrink: 0;
+  }
+  .project-add:hover { border-color: var(--gold); color: var(--cognac); background: var(--gold-soft); }
+  .proj-meta-row {
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    padding: 8px 0 12px;
+    flex-wrap: wrap;
+  }
+  .proj-meta-row select,
+  .proj-meta-row input.proj-desc {
+    background: rgba(255,251,240,0.6);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 5px 9px;
+    font-family: var(--font-body);
+    font-size: 13px;
+    color: var(--ink-soft);
+    font-style: italic;
+  }
+  .proj-meta-row select {
+    font-family: var(--font-ui);
+    font-style: normal;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--cognac);
+  }
+  .proj-meta-row input.proj-desc {
+    flex: 1;
+    min-width: 280px;
+  }
+  .proj-meta-row select:focus,
+  .proj-meta-row input:focus { outline: none; border-color: var(--gold); }
+
+  main {
+    display: grid;
+    grid-template-columns: 280px 1fr 300px;
+    overflow: hidden;
+    gap: 0;
+  }
+  .pane {
+    overflow-y: auto;
+    border-right: 1px solid var(--line);
+    background: var(--panel);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+  .pane:last-child { border-right: none; }
+  .pane::-webkit-scrollbar { width: 8px; }
+  .pane::-webkit-scrollbar-thumb { background: var(--line); border-radius: 4px; }
+  .pane::-webkit-scrollbar-thumb:hover { background: var(--muted-soft); }
+  .pane-header {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: linear-gradient(180deg, rgba(255,251,240,0.96) 0%, rgba(255,251,240,0.82) 100%);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    padding: 16px 18px 12px;
+    border-bottom: 1px solid var(--line-soft);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .pane-header h2 {
+    margin: 0;
+    font-family: var(--font-ui);
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.22em;
+    color: var(--cognac);
+    font-weight: 700;
+  }
+  .pane-header .add-group {
+    display: inline-flex;
+    gap: 4px;
+  }
+  .pane-body { padding: 10px 0 24px; }
+  .piece-list { list-style: none; padding: 0; margin: 0; }
+  .piece-list li {
+    padding: 11px 18px 11px 22px;
+    cursor: pointer;
+    border-left: 2px solid transparent;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    user-select: none;
+    transition: background 0.18s ease, border-color 0.18s ease;
+    position: relative;
+  }
+  .piece-list li:hover { background: linear-gradient(90deg, var(--gold-soft), transparent 80%); }
+  .piece-list li.active {
+    background: linear-gradient(90deg, var(--gold-soft), transparent 90%);
+    border-left-color: var(--gold);
+  }
+  .piece-list li.dragging {
+    opacity: 0.35;
+    cursor: grabbing;
+  }
+  .piece-list li.drop-above {
+    box-shadow: inset 0 2px 0 0 var(--gold);
+  }
+  .piece-list li.drop-below {
+    box-shadow: inset 0 -2px 0 0 var(--gold);
+  }
+  .piece-list .grip {
+    width: 12px;
+    flex-shrink: 0;
+    color: var(--muted-soft);
+    cursor: grab;
+    opacity: 0;
+    transition: opacity 0.18s ease, color 0.18s ease;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: -10px;
+  }
+  .piece-list li:hover .grip { opacity: 1; }
+  .piece-list .grip:hover { color: var(--cognac); }
+  .piece-list .grip:active { cursor: grabbing; }
+  .piece-list li.active .name { color: var(--ink); font-weight: 500; }
+  .piece-list .num {
+    font-family: var(--font-ui);
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--muted-soft);
+    width: 22px;
+    flex-shrink: 0;
+    letter-spacing: 0.08em;
+  }
+  .piece-list .name {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-display);
+    font-size: 17px;
+    color: var(--ink-soft);
+  }
+  .piece-list .ptype-icon {
+    width: 14px;
+    height: 14px;
+    color: var(--muted-soft);
+    flex-shrink: 0;
+  }
+  .piece-list .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--line);
+    flex-shrink: 0;
+    box-shadow: 0 0 0 2px rgba(255,251,240,0.6);
+  }
+  .dot.idea { background: var(--muted-soft); }
+  .dot.draft { background: var(--gold); box-shadow: 0 0 8px rgba(184,138,44,0.5), 0 0 0 2px rgba(255,251,240,0.6); }
+  .dot.done { background: var(--ok); box-shadow: 0 0 8px rgba(74,122,58,0.45), 0 0 0 2px rgba(255,251,240,0.6); }
+  .piece-empty {
+    color: var(--muted-soft);
+    font-style: italic;
+    padding: 18px 22px;
+    font-family: var(--font-body);
+    font-size: 14px;
+  }
+
+  .btn {
+    background: linear-gradient(180deg, var(--burgundy) 0%, var(--burgundy-deep) 100%);
+    color: #fbf6e8;
+    border: none;
+    border-radius: 6px;
+    padding: 8px 16px;
+    cursor: pointer;
+    font-family: var(--font-ui);
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    box-shadow: 0 2px 8px rgba(74,13,24,0.20), inset 0 1px 0 rgba(255,255,255,0.12);
+    transition: transform 0.12s ease, box-shadow 0.18s ease;
+  }
+  .btn:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(74,13,24,0.28), inset 0 1px 0 rgba(255,255,255,0.18); }
+  .btn:active { transform: translateY(0); }
+  .btn.ghost {
+    background: transparent;
+    color: var(--ink-soft);
+    border: 1px solid var(--line);
+    box-shadow: none;
+  }
+  .btn.ghost:hover {
+    background: var(--gold-soft);
+    border-color: var(--gold);
+    color: var(--cognac-deep);
+    box-shadow: none;
+  }
+  .btn.small { padding: 4px 10px; font-size: 11px; letter-spacing: 0.06em; }
+  .btn.tiny { padding: 3px 7px; font-size: 10px; letter-spacing: 0.06em; }
+
+  .editor {
+    padding: 32px 48px 80px;
+    max-width: 820px;
+    margin: 0 auto;
+    position: relative;
+  }
+  .editor::before {
+    content: '';
+    position: absolute;
+    top: 24px;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--gold) 50%, transparent);
+    opacity: 0.3;
+  }
+  .piece-eyebrow {
+    font-family: var(--font-ui);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.28em;
+    color: var(--gold);
+    font-weight: 700;
+    margin-bottom: 8px;
+    margin-top: 6px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .piece-eyebrow .piece-type-pill {
+    color: var(--cognac);
+    background: var(--gold-soft);
+    padding: 2px 8px;
+    border-radius: 3px;
+    letter-spacing: 0.16em;
+    font-size: 9.5px;
+  }
+  .editor .piece-title {
+    font-family: var(--font-display);
+    font-size: 42px;
+    font-weight: 400;
+    border: none;
+    background: transparent;
+    width: 100%;
+    padding: 0 0 12px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--line);
+    color: var(--ink);
+    letter-spacing: -0.01em;
+    line-height: 1.1;
+  }
+  .editor .piece-title::placeholder { color: var(--muted-soft); font-style: italic; }
+  .editor .piece-title:focus { outline: none; border-bottom-color: var(--gold); }
+  .editor .toolbar {
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    margin: 14px 0 28px;
+    color: var(--muted);
+    font-family: var(--font-ui);
+    font-size: 11.5px;
+    flex-wrap: wrap;
+  }
+  .editor .toolbar label {
+    display: inline-flex;
+    gap: 7px;
+    align-items: center;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    font-weight: 600;
+    font-size: 10px;
+    color: var(--muted);
+  }
+  .editor .toolbar select,
+  .editor .toolbar input[type="number"] {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 4px 8px;
+    font-family: var(--font-ui);
+    font-size: 12px;
+    color: var(--ink-soft);
+    letter-spacing: 0;
+    text-transform: none;
+    font-weight: 500;
+  }
+  .editor .toolbar select:focus,
+  .editor .toolbar input:focus { outline: none; border-color: var(--gold); }
+  .editor .toolbar #ch-wordcount {
+    font-style: italic;
+    text-transform: none;
+    letter-spacing: 0;
+    font-family: var(--font-body);
+    font-size: 13px;
+    color: var(--cognac);
+  }
+  .field { margin-top: 22px; }
+  .field label {
+    display: block;
+    font-family: var(--font-ui);
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.22em;
+    color: var(--cognac);
+    margin-bottom: 8px;
+    font-weight: 700;
+  }
+  .field .optional {
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 400;
+    font-style: italic;
+    color: var(--muted-soft);
+  }
+  .field textarea,
+  .field input[type="text"],
+  .field input[type="url"] {
+    width: 100%;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: linear-gradient(180deg, var(--paper) 0%, #f8efd9 100%);
+    padding: 14px 16px;
+    font-family: var(--font-body);
+    font-size: 16px;
+    line-height: 1.65;
+    color: var(--ink);
+    box-shadow: inset 0 1px 2px var(--paper-shadow), 0 1px 0 rgba(255,255,255,0.5);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  }
+  .field textarea { resize: vertical; min-height: 100px; }
+  .field input[type="text"],
+  .field input[type="url"] { padding: 10px 14px; font-size: 14px; }
+  .field textarea::placeholder,
+  .field input::placeholder { color: var(--muted-soft); font-style: italic; }
+  .field textarea:focus,
+  .field input:focus {
+    outline: none;
+    border-color: var(--gold);
+    box-shadow: inset 0 1px 2px var(--paper-shadow), 0 0 0 3px var(--gold-soft);
+  }
+
+  /* Media preview */
+  .media-preview {
+    margin-top: 14px;
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    box-shadow: 0 4px 18px rgba(74,52,24,0.10);
+    position: relative;
+  }
+  .media-preview.dropzone {
+    min-height: 220px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 10px;
+    padding: 40px 24px;
+    border: 2px dashed var(--line);
+    background: transparent;
+    box-shadow: none;
+    color: var(--muted);
+    font-family: var(--font-body);
+    font-size: 15px;
+    font-style: italic;
+    transition: border-color 0.2s ease, background 0.2s ease;
+    cursor: pointer;
+  }
+  .media-preview.dropzone:hover,
+  .media-preview.dropzone.over {
+    border-color: var(--gold);
+    background: var(--gold-soft);
+    color: var(--cognac-deep);
+  }
+  .media-preview img {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 70vh;
+    object-fit: contain;
+    background: #2a2018;
+  }
+  .media-preview .video-wrap {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: #2a2018;
+  }
+  .media-preview .video-wrap iframe,
+  .media-preview .video-wrap video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: none;
+    display: block;
+  }
+  .media-caption {
+    padding: 10px 14px;
+    font-family: var(--font-body);
+    font-size: 14px;
+    font-style: italic;
+    color: var(--muted);
+    border-top: 1px solid var(--line-soft);
+    background: rgba(255,251,240,0.6);
+  }
+
+  .side-section {
+    padding: 18px 20px 22px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .side-section:last-child { border-bottom: none; }
+  .side-section h3 {
+    margin: 0 0 12px;
+    font-family: var(--font-ui);
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.22em;
+    color: var(--cognac);
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .side-section textarea {
+    width: 100%;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 10px 12px;
+    background: var(--paper);
+    font-family: var(--font-body);
+    font-size: 14px;
+    line-height: 1.5;
+    min-height: 70px;
+    resize: vertical;
+    color: var(--ink);
+    box-shadow: inset 0 1px 2px var(--paper-shadow);
+    transition: border-color 0.2s ease;
+  }
+  .side-section textarea::placeholder { color: var(--muted-soft); font-style: italic; }
+  .side-section textarea:focus { outline: none; border-color: var(--gold); }
+  .person {
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    background: var(--paper);
+    box-shadow: 0 1px 3px var(--paper-shadow);
+    transition: box-shadow 0.18s ease;
+  }
+  .person:hover { box-shadow: 0 2px 8px rgba(74,52,24,0.10); }
+  .person input.pname {
+    border: none;
+    background: transparent;
+    font-family: var(--font-display);
+    font-size: 18px;
+    font-weight: 400;
+    width: 100%;
+    padding: 2px 0 4px;
+    margin-bottom: 4px;
+    color: var(--ink);
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .person input.pname:focus { outline: none; border-bottom-color: var(--gold); }
+  .person input.pname::placeholder { color: var(--muted-soft); font-style: italic; }
+  .person textarea {
+    min-height: 44px;
+    font-size: 13px;
+    background: transparent;
+    box-shadow: none;
+    border: none;
+    padding: 4px 0;
+  }
+  .person .del {
+    float: right;
+    background: transparent;
+    border: none;
+    color: var(--muted-soft);
+    cursor: pointer;
+    font-family: var(--font-ui);
+    font-size: 14px;
+    padding: 0 4px;
+    line-height: 1;
+  }
+  .person .del:hover { color: var(--burgundy); }
+  footer {
+    background: linear-gradient(0deg, rgba(255,251,240,0.92) 0%, rgba(255,251,240,0.70) 100%);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-top: 1px solid var(--line);
+    padding: 12px 36px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-family: var(--font-ui);
+    font-size: 11.5px;
+    color: var(--muted);
+    position: relative;
+  }
+  footer::before {
+    content: '';
+    position: absolute;
+    left: 36px;
+    right: 36px;
+    top: -1px;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--gold) 50%, transparent);
+    opacity: 0.4;
+  }
+  footer .actions { display: flex; gap: 8px; }
+  .empty {
+    padding: 100px 30px 60px;
+    text-align: center;
+    color: var(--muted);
+    font-family: var(--font-body);
+  }
+  .empty p:first-child {
+    font-family: var(--font-display);
+    font-style: italic;
+    font-size: 24px;
+    color: var(--ink-soft);
+    margin-bottom: 24px;
+  }
+  .delete-piece {
+    background: transparent;
+    border: none;
+    color: var(--muted-soft);
+    cursor: pointer;
+    font-family: var(--font-ui);
+    font-size: 14px;
+    padding: 0 6px;
+    line-height: 1;
+    opacity: 0;
+    transition: opacity 0.18s ease, color 0.18s ease;
+  }
+  .piece-list li:hover .delete-piece { opacity: 1; }
+  .delete-piece:hover { color: var(--burgundy); }
+  .saved {
+    color: var(--ok);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+  }
+  .saved::before {
+    content: '●';
+    margin-right: 5px;
+    font-size: 8px;
+    vertical-align: middle;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <a class="powered-by" href="http://localhost:8000/" target="_blank" rel="noopener" title="Open MassCap Hub">
+      <span class="powered-label">Powered by</span>
+      <span class="powered-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none">
+          <circle cx="6" cy="12" r="3" stroke="currentColor" stroke-width="2"/>
+          <circle cx="18" cy="6" r="3" stroke="currentColor" stroke-width="2"/>
+          <circle cx="18" cy="18" r="3" stroke="currentColor" stroke-width="2"/>
+          <line x1="8.5" y1="10.5" x2="15.5" y2="7" stroke="currentColor" stroke-width="2"/>
+          <line x1="8.5" y1="13.5" x2="15.5" y2="17" stroke="currentColor" stroke-width="2"/>
+        </svg>
+      </span>
+      <span class="powered-name">MassCap</span>
+    </a>
+    <div class="title-row">
+      <h1>Atelier</h1>
+      <span class="divider"></span>
+      <input id="proj-name" class="proj-name" type="text" placeholder="untitled project…" />
+    </div>
+    <div class="proj-meta-row">
+      <select id="proj-type" title="Project type">
+        <option value="book">Book</option>
+        <option value="blog">Blog</option>
+        <option value="articles">Articles</option>
+        <option value="photo-essay">Photo essay</option>
+        <option value="mixed">Mixed</option>
+      </select>
+      <input id="proj-author" class="proj-desc" type="text" placeholder="Author / byline (optional)" style="max-width:220px;flex:0 1 220px;" />
+      <input id="proj-desc" class="proj-desc" type="text" placeholder="A short description of this project. Optional." />
+    </div>
+    <div class="project-strip" id="project-strip"></div>
+  </header>
+
+  <main>
+    <section class="pane">
+      <div class="pane-header">
+        <h2 id="pane-pieces-label">Pieces</h2>
+        <div class="add-group">
+          <button class="btn small" id="add-text" title="Add text">+ Text</button>
+          <button class="btn ghost tiny" id="add-image" title="Add image">+ Img</button>
+          <button class="btn ghost tiny" id="add-video" title="Add video">+ Vid</button>
+        </div>
+      </div>
+      <div class="pane-body">
+        <ul class="piece-list" id="piece-list"></ul>
+      </div>
+    </section>
+
+    <section class="pane">
+      <div id="editor-root"></div>
+    </section>
+
+    <section class="pane">
+      <div class="side-section">
+        <h3>Notes / Outline</h3>
+        <textarea id="outline" placeholder="Anything that belongs to the whole project. Bullets, prose, fragments. No structure required." style="min-height:120px;"></textarea>
+      </div>
+      <div class="side-section">
+        <h3>Ideas &amp; Themes</h3>
+        <textarea id="themes" placeholder="What you keep coming back to. Optional."></textarea>
+      </div>
+      <div class="side-section">
+        <h3 id="people-heading">People
+          <button class="btn small ghost" id="add-person">+ Add</button>
+        </h3>
+        <div id="person-list"></div>
+      </div>
+      <div class="side-section">
+        <h3>References / Open Questions</h3>
+        <textarea id="research" placeholder="Sources, things to verify, links you want to remember."></textarea>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div id="status">No projects yet.</div>
+    <div class="actions">
+      <button class="btn small" id="read-view" title="Open a polished reading view in a new tab">Read view ↗</button>
+      <button class="btn ghost small" id="export-html">Export HTML</button>
+      <button class="btn ghost small" id="export-md">Export Markdown</button>
+      <button class="btn ghost small" id="export-json">Export JSON</button>
+      <button class="btn ghost small" id="import-json">Import JSON</button>
+      <input type="file" id="file-input" accept="application/json" style="display:none;" />
+    </div>
+  </footer>
+</div>
+
+<script>
+(function () {
+  const STORAGE_KEY = 'masscap-atelier-v1';
+  const LEGACY_KEY = 'book-builder-v1';
+  const STATUS_LABELS = { idea: 'idea', draft: 'draft', done: 'done' };
+  const PROJECT_TYPES = {
+    book:          { label: 'Book',         piece: 'Chapter', pieces: 'Chapters' },
+    blog:          { label: 'Blog',         piece: 'Post',    pieces: 'Posts'    },
+    articles:      { label: 'Articles',     piece: 'Article', pieces: 'Articles' },
+    'photo-essay': { label: 'Photo essay',  piece: 'Photo',   pieces: 'Photos'   },
+    mixed:         { label: 'Mixed',        piece: 'Entry',   pieces: 'Entries'  },
+  };
+
+  const PIECE_ICONS = {
+    text:  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>',
+    image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>',
+    video: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></svg>',
+  };
+
+  function uid() { return Math.random().toString(36).slice(2, 9); }
+
+  const blankPiece = (type = 'text') => ({
+    id: uid(),
+    type,
+    title: '',
+    status: 'idea',
+    target: null,
+    summary: '',
+    beats: '',
+    notes: '',
+    draft: '',
+    mediaUrl: '',
+    caption: '',
+    alt: '',
+  });
+
+  const blankProject = (type = 'book') => ({
+    id: uid(),
+    name: '',
+    type,
+    author: '',
+    description: '',
+    outline: '',
+    themes: '',
+    research: '',
+    people: [],
+    pieces: [],
+    selectedPieceId: null,
+  });
+
+  const blankState = () => ({
+    projects: [],
+    selectedProjectId: null,
+    updatedAt: null,
+  });
+
+  // Migrate legacy single-book state into the new multi-project model.
+  function migrateLegacy() {
+    let legacy;
+    try { legacy = JSON.parse(localStorage.getItem(LEGACY_KEY) || 'null'); } catch (e) { legacy = null; }
+    if (!legacy) return null;
+    const project = blankProject('book');
+    project.name = legacy.title || '';
+    project.description = legacy.logline || '';
+    project.outline = legacy.outline || '';
+    project.themes = legacy.themes || '';
+    project.research = legacy.research || '';
+    project.people = (legacy.characters || []).map(c => ({ id: c.id || uid(), name: c.name || '', bio: c.bio || '' }));
+    project.pieces = (legacy.chapters || []).map(ch => Object.assign(blankPiece('text'), {
+      id: ch.id || uid(),
+      title: ch.title || '',
+      status: ch.status || 'idea',
+      target: ch.target || null,
+      summary: ch.summary || '',
+      beats: ch.beats || '',
+      notes: ch.notes || '',
+      draft: ch.draft || '',
+    }));
+    project.selectedPieceId = project.pieces[0]?.id || null;
+    const s = blankState();
+    s.projects = [project];
+    s.selectedProjectId = project.id;
+    return s;
+  }
+
+  let state = load();
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return Object.assign(blankState(), parsed);
+      }
+    } catch (e) {}
+    const migrated = migrateLegacy();
+    if (migrated) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
+        localStorage.removeItem(LEGACY_KEY);
+      } catch (e) {}
+      return migrated;
+    }
+    // Brand-new install: seed with one empty book project so the UI is alive.
+    const s = blankState();
+    const p = blankProject('book');
+    s.projects = [p];
+    s.selectedProjectId = p.id;
+    return s;
+  }
+
+  let saveTimer = null;
+  function save() {
+    state.updatedAt = new Date().toISOString();
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      flashSaved(true);
+    } catch (e) {
+      flashSaved(false, 'Storage full. Try removing large media.');
+    }
+  }
+  function saveDebounced() {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(save, 400);
+  }
+
+  function currentProject() {
+    return state.projects.find(p => p.id === state.selectedProjectId) || null;
+  }
+  function currentPiece() {
+    const p = currentProject();
+    if (!p) return null;
+    return p.pieces.find(c => c.id === p.selectedPieceId) || null;
+  }
+  function pieceLabels(p) {
+    return PROJECT_TYPES[p?.type] || PROJECT_TYPES.book;
+  }
+
+  function flashSaved(ok = true, msg) {
+    const el = document.getElementById('status');
+    if (!el) return;
+    const p = currentProject();
+    if (!p) { el.textContent = 'No projects yet.'; return; }
+    const labels = pieceLabels(p);
+    const total = p.pieces.length;
+    const words = p.pieces.reduce((n, c) => n + countWords(pieceText(c)), 0);
+    const flag = ok ? '<span class="saved">Saved</span>' : `<span style="color:var(--burgundy)">${escapeHtml(msg || 'Save failed')}</span>`;
+    el.innerHTML = `${flag} &middot; ${total} ${total === 1 ? labels.piece.toLowerCase() : labels.pieces.toLowerCase()} &middot; ${words.toLocaleString()} words`;
+  }
+
+  function countWords(s) {
+    if (!s) return 0;
+    return s.trim().split(/\s+/).filter(Boolean).length;
+  }
+  function pieceText(c) {
+    return [c.summary, c.beats, c.notes, c.draft, c.caption].filter(Boolean).join(' ');
+  }
+
+  function bindProjectInput(id, key, options) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const handler = () => {
+      const p = currentProject();
+      if (!p) return;
+      p[key] = el.value;
+      if (options?.after) options.after(p);
+      saveDebounced();
+      if (options?.rerender) options.rerender();
+    };
+    el.addEventListener('input', handler);
+    el.addEventListener('change', handler);
+  }
+
+  function refreshProjectInputs() {
+    const p = currentProject();
+    const fields = ['proj-name', 'proj-author', 'proj-desc', 'proj-type', 'outline', 'themes', 'research'];
+    fields.forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (!p) { el.value = ''; el.disabled = true; return; }
+      el.disabled = false;
+      if (id === 'proj-name') el.value = p.name || '';
+      else if (id === 'proj-author') el.value = p.author || '';
+      else if (id === 'proj-desc') el.value = p.description || '';
+      else if (id === 'proj-type') el.value = p.type || 'book';
+      else el.value = p[id] || '';
+    });
+    const peopleHeading = document.getElementById('people-heading');
+    if (peopleHeading && p) {
+      const isBook = p.type === 'book';
+      peopleHeading.firstChild.nodeValue = isBook ? 'Characters ' : 'People ';
+    }
+    const piecesLabel = document.getElementById('pane-pieces-label');
+    if (piecesLabel && p) piecesLabel.textContent = pieceLabels(p).pieces;
+  }
+
+  function renderProjectStrip() {
+    const root = document.getElementById('project-strip');
+    root.innerHTML = '';
+    state.projects.forEach(p => {
+      const tab = document.createElement('button');
+      tab.className = 'project-tab' + (p.id === state.selectedProjectId ? ' active' : '');
+      const name = p.name || 'Untitled ' + (PROJECT_TYPES[p.type]?.label.toLowerCase() || 'project');
+      tab.innerHTML = `
+        <span class="ptype">${PROJECT_TYPES[p.type]?.label || p.type}</span>
+        <span class="ptitle">${escapeHtml(name)}</span>
+        <span class="pclose" title="Delete project">×</span>
+      `;
+      tab.addEventListener('click', (e) => {
+        if (e.target.classList.contains('pclose')) {
+          if (state.projects.length === 1) {
+            alert('You need at least one project. Rename this one or add another first.');
+            return;
+          }
+          if (!confirm(`Delete project "${name}"? Pieces, media, and notes go with it.`)) return;
+          state.projects = state.projects.filter(x => x.id !== p.id);
+          if (state.selectedProjectId === p.id) {
+            state.selectedProjectId = state.projects[0]?.id || null;
+          }
+          save();
+          renderAll();
+          return;
+        }
+        if (state.selectedProjectId !== p.id) {
+          state.selectedProjectId = p.id;
+          save();
+          renderAll();
+        }
+      });
+      root.appendChild(tab);
+    });
+    const addBtn = document.createElement('button');
+    addBtn.className = 'project-add';
+    addBtn.textContent = '+ New project';
+    addBtn.addEventListener('click', addProject);
+    root.appendChild(addBtn);
+  }
+
+  function renderPieceList() {
+    const ul = document.getElementById('piece-list');
+    ul.innerHTML = '';
+    const proj = currentProject();
+    if (!proj) return;
+    if (proj.pieces.length === 0) {
+      const li = document.createElement('li');
+      li.className = 'piece-empty';
+      li.textContent = `No ${pieceLabels(proj).pieces.toLowerCase()} yet.`;
+      ul.appendChild(li);
+      return;
+    }
+    let dragId = null;
+    proj.pieces.forEach((c, i) => {
+      const li = document.createElement('li');
+      li.draggable = true;
+      li.dataset.id = c.id;
+      if (proj.selectedPieceId === c.id) li.classList.add('active');
+      li.innerHTML = `
+        <span class="grip" title="Drag to reorder" aria-hidden="true">
+          <svg viewBox="0 0 12 16" width="12" height="14" fill="currentColor"><circle cx="3" cy="3" r="1.2"/><circle cx="9" cy="3" r="1.2"/><circle cx="3" cy="8" r="1.2"/><circle cx="9" cy="8" r="1.2"/><circle cx="3" cy="13" r="1.2"/><circle cx="9" cy="13" r="1.2"/></svg>
+        </span>
+        <span class="num">${i + 1}.</span>
+        <span class="ptype-icon">${PIECE_ICONS[c.type] || PIECE_ICONS.text}</span>
+        <span class="dot ${c.status || 'idea'}"></span>
+        <span class="name">${escapeHtml(c.title || 'Untitled')}</span>
+        <button class="delete-piece" title="Delete">×</button>
+      `;
+      li.addEventListener('click', (e) => {
+        if (e.target.closest('.delete-piece')) {
+          if (confirm('Delete this entry?')) {
+            proj.pieces = proj.pieces.filter(x => x.id !== c.id);
+            if (proj.selectedPieceId === c.id) {
+              proj.selectedPieceId = proj.pieces[0]?.id || null;
+            }
+            save();
+            renderAll();
+          }
+          return;
+        }
+        if (e.target.closest('.grip')) return;
+        proj.selectedPieceId = c.id;
+        save();
+        renderAll();
+      });
+      li.addEventListener('dragstart', (e) => {
+        dragId = c.id;
+        li.classList.add('dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        try { e.dataTransfer.setData('text/plain', c.id); } catch (_) {}
+      });
+      li.addEventListener('dragend', () => {
+        dragId = null;
+        ul.querySelectorAll('li').forEach(x => x.classList.remove('dragging', 'drop-above', 'drop-below'));
+      });
+      li.addEventListener('dragover', (e) => {
+        if (!dragId || dragId === c.id) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        const rect = li.getBoundingClientRect();
+        const above = (e.clientY - rect.top) < rect.height / 2;
+        li.classList.toggle('drop-above', above);
+        li.classList.toggle('drop-below', !above);
+      });
+      li.addEventListener('dragleave', () => {
+        li.classList.remove('drop-above', 'drop-below');
+      });
+      li.addEventListener('drop', (e) => {
+        e.preventDefault();
+        if (!dragId || dragId === c.id) return;
+        const rect = li.getBoundingClientRect();
+        const above = (e.clientY - rect.top) < rect.height / 2;
+        const fromIdx = proj.pieces.findIndex(x => x.id === dragId);
+        let toIdx = proj.pieces.findIndex(x => x.id === c.id);
+        if (fromIdx < 0 || toIdx < 0) return;
+        if (!above) toIdx += 1;
+        if (fromIdx < toIdx) toIdx -= 1;
+        if (fromIdx === toIdx) return;
+        const [moved] = proj.pieces.splice(fromIdx, 1);
+        proj.pieces.splice(toIdx, 0, moved);
+        dragId = null;
+        save();
+        renderAll();
+      });
+      ul.appendChild(li);
+    });
+  }
+
+  function renderEditor() {
+    const root = document.getElementById('editor-root');
+    const proj = currentProject();
+    const piece = currentPiece();
+    if (!proj) {
+      root.innerHTML = `<div class="empty"><p>No project selected.</p><p><button class="btn" id="empty-add-proj">+ Add a project</button></p></div>`;
+      document.getElementById('empty-add-proj')?.addEventListener('click', addProject);
+      return;
+    }
+    if (!piece) {
+      const labels = pieceLabels(proj);
+      root.innerHTML = `
+        <div class="empty">
+          <p>Nothing selected. Add your first ${labels.piece.toLowerCase()}.</p>
+          <p>
+            <button class="btn" id="empty-add-text">+ Text</button>
+            <button class="btn ghost" id="empty-add-image">+ Image</button>
+            <button class="btn ghost" id="empty-add-video">+ Video</button>
+          </p>
+        </div>
+      `;
+      document.getElementById('empty-add-text')?.addEventListener('click', () => addPiece('text'));
+      document.getElementById('empty-add-image')?.addEventListener('click', () => addPiece('image'));
+      document.getElementById('empty-add-video')?.addEventListener('click', () => addPiece('video'));
+      return;
+    }
+    const idx = proj.pieces.findIndex(c => c.id === piece.id);
+    const labels = pieceLabels(proj);
+    const typePill = `<span class="piece-type-pill">${piece.type}</span>`;
+    root.innerHTML = `
+      <div class="editor">
+        <div class="piece-eyebrow">${labels.piece} ${idx + 1} ${typePill}</div>
+        <input class="piece-title" id="ch-title" type="text" placeholder="${escapeAttr(`An untitled ${labels.piece.toLowerCase()}`)}" value="${escapeAttr(piece.title)}" />
+        <div class="toolbar">
+          <label>Type
+            <select id="ch-type">
+              <option value="text">Text</option>
+              <option value="image">Image</option>
+              <option value="video">Video</option>
+            </select>
+          </label>
+          <label>Status
+            <select id="ch-status">
+              <option value="idea">idea</option>
+              <option value="draft">draft</option>
+              <option value="done">done</option>
+            </select>
+          </label>
+          ${piece.type === 'text' ? `
+            <label>Target words
+              <input id="ch-target" type="number" min="0" step="100" value="${piece.target || ''}" style="width:84px;" />
+            </label>
+          ` : ''}
+          <span id="ch-wordcount" style="margin-left:auto;"></span>
+        </div>
+        <div id="type-body"></div>
+      </div>
+    `;
+    document.getElementById('ch-type').value = piece.type;
+    document.getElementById('ch-status').value = piece.status || 'idea';
+
+    document.getElementById('ch-title').addEventListener('input', (e) => {
+      piece.title = e.target.value;
+      saveDebounced();
+      renderPieceList();
+      renderProjectStrip();
+    });
+    document.getElementById('ch-type').addEventListener('change', (e) => {
+      piece.type = e.target.value;
+      save();
+      renderAll();
+    });
+    document.getElementById('ch-status').addEventListener('change', (e) => {
+      piece.status = e.target.value;
+      save();
+      renderPieceList();
+    });
+    if (piece.type === 'text') {
+      const t = document.getElementById('ch-target');
+      t?.addEventListener('input', () => {
+        piece.target = t.value ? Number(t.value) : null;
+        saveDebounced();
+        updateWordCount();
+      });
+    }
+
+    const body = document.getElementById('type-body');
+    if (piece.type === 'text') renderTextBody(body, piece, updateWordCount);
+    else if (piece.type === 'image') renderImageBody(body, piece);
+    else if (piece.type === 'video') renderVideoBody(body, piece);
+    updateWordCount();
+
+    function updateWordCount() {
+      const el = document.getElementById('ch-wordcount');
+      if (!el) return;
+      const w = countWords(pieceText(piece));
+      const target = piece.target;
+      el.textContent = (piece.type === 'text' && target) ? `${w.toLocaleString()} / ${target.toLocaleString()} words` : `${w.toLocaleString()} words`;
+    }
+  }
+
+  function renderTextBody(body, piece, onChange) {
+    body.innerHTML = `
+      <div class="field">
+        <label>Summary <span class="optional">(optional)</span></label>
+        <textarea id="ch-summary" placeholder="A short description if it helps. Skip if it doesn't.">${escapeHtml(piece.summary)}</textarea>
+      </div>
+      <div class="field">
+        <label>Fragments &amp; ideas <span class="optional">(optional)</span></label>
+        <textarea id="ch-beats" placeholder="Bullets, lines, moments, anything that isn't ready for the draft yet.">${escapeHtml(piece.beats)}</textarea>
+      </div>
+      <div class="field">
+        <label>Notes &amp; questions <span class="optional">(optional)</span></label>
+        <textarea id="ch-notes" placeholder="Things to verify, alternative angles, reminders to self.">${escapeHtml(piece.notes)}</textarea>
+      </div>
+      <div class="field">
+        <label>Draft</label>
+        <textarea id="ch-draft" style="min-height:300px;" placeholder="Write or paste here. ChatGPT output, your own prose, a voice memo transcript, whatever.">${escapeHtml(piece.draft)}</textarea>
+      </div>
+    `;
+    ['summary', 'beats', 'notes', 'draft'].forEach(k => {
+      document.getElementById('ch-' + k).addEventListener('input', (e) => {
+        piece[k] = e.target.value;
+        onChange?.();
+        saveDebounced();
+      });
+    });
+  }
+
+  function renderImageBody(body, piece) {
+    body.innerHTML = `
+      <div class="field">
+        <label>Image URL or paste / drop a file below <span class="optional">(local images stored in-browser)</span></label>
+        <input id="ch-mediaurl" type="url" placeholder="https://example.com/image.jpg or leave blank and drop a file" value="${escapeAttr(piece.mediaUrl)}" />
+      </div>
+      <div id="img-preview-wrap"></div>
+      <div class="field">
+        <label>Alt text <span class="optional">(for accessibility)</span></label>
+        <input id="ch-alt" type="text" placeholder="Describe what's in the image." value="${escapeAttr(piece.alt)}" />
+      </div>
+      <div class="field">
+        <label>Caption</label>
+        <textarea id="ch-caption" placeholder="Optional caption.">${escapeHtml(piece.caption)}</textarea>
+      </div>
+    `;
+    renderImgPreview();
+
+    document.getElementById('ch-mediaurl').addEventListener('input', (e) => {
+      piece.mediaUrl = e.target.value;
+      saveDebounced();
+      renderImgPreview();
+    });
+    document.getElementById('ch-alt').addEventListener('input', (e) => {
+      piece.alt = e.target.value;
+      saveDebounced();
+    });
+    document.getElementById('ch-caption').addEventListener('input', (e) => {
+      piece.caption = e.target.value;
+      saveDebounced();
+    });
+
+    function renderImgPreview() {
+      const wrap = document.getElementById('img-preview-wrap');
+      wrap.innerHTML = '';
+      const div = document.createElement('div');
+      if (piece.mediaUrl) {
+        div.className = 'media-preview';
+        const img = document.createElement('img');
+        img.src = piece.mediaUrl;
+        img.alt = piece.alt || '';
+        img.onerror = () => { img.replaceWith(makeBrokenNote()); };
+        div.appendChild(img);
+        if (piece.caption) {
+          const cap = document.createElement('div');
+          cap.className = 'media-caption';
+          cap.textContent = piece.caption;
+          div.appendChild(cap);
+        }
+      } else {
+        div.className = 'media-preview dropzone';
+        div.innerHTML = `<div>Drop an image here, or paste a URL above.</div><div style="font-size:11px;letter-spacing:0.16em;text-transform:uppercase;color:var(--muted-soft);">Stored locally in your browser</div>`;
+      }
+      wrap.appendChild(div);
+      wireDropzone(div, piece);
+    }
+
+    function makeBrokenNote() {
+      const d = document.createElement('div');
+      d.style.cssText = 'padding:40px 20px;text-align:center;color:var(--muted);font-style:italic;';
+      d.textContent = 'Image could not be loaded. Check the URL.';
+      return d;
+    }
+  }
+
+  function wireDropzone(el, piece) {
+    const prevent = (e) => { e.preventDefault(); e.stopPropagation(); };
+    ['dragenter', 'dragover'].forEach(ev => el.addEventListener(ev, (e) => { prevent(e); el.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach(ev => el.addEventListener(ev, (e) => { prevent(e); el.classList.remove('over'); }));
+    el.addEventListener('drop', (e) => {
+      const f = e.dataTransfer.files?.[0];
+      if (f) ingestImageFile(f, piece);
+    });
+    el.addEventListener('click', () => {
+      const inp = document.createElement('input');
+      inp.type = 'file';
+      inp.accept = 'image/*';
+      inp.onchange = () => {
+        const f = inp.files?.[0];
+        if (f) ingestImageFile(f, piece);
+      };
+      inp.click();
+    });
+  }
+
+  function ingestImageFile(file, piece) {
+    if (file.size > 2 * 1024 * 1024) {
+      if (!confirm(`That image is ${(file.size / 1024 / 1024).toFixed(1)} MB. Browser storage is limited (~5 MB total). Use it anyway?`)) return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const p = currentPiece();
+      if (!p || p.id !== piece.id) return;
+      p.mediaUrl = reader.result;
+      save();
+      renderEditor();
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function renderVideoBody(body, piece) {
+    body.innerHTML = `
+      <div class="field">
+        <label>Video URL <span class="optional">(YouTube, Vimeo, or a direct .mp4 link)</span></label>
+        <input id="ch-mediaurl" type="url" placeholder="https://www.youtube.com/watch?v=… or https://example.com/clip.mp4" value="${escapeAttr(piece.mediaUrl)}" />
+      </div>
+      <div id="vid-preview-wrap"></div>
+      <div class="field">
+        <label>Caption / Notes</label>
+        <textarea id="ch-caption" placeholder="What this video is and why it matters here.">${escapeHtml(piece.caption)}</textarea>
+      </div>
+    `;
+    renderVidPreview();
+    document.getElementById('ch-mediaurl').addEventListener('input', (e) => {
+      piece.mediaUrl = e.target.value;
+      saveDebounced();
+      renderVidPreview();
+    });
+    document.getElementById('ch-caption').addEventListener('input', (e) => {
+      piece.caption = e.target.value;
+      saveDebounced();
+    });
+
+    function renderVidPreview() {
+      const wrap = document.getElementById('vid-preview-wrap');
+      wrap.innerHTML = '';
+      if (!piece.mediaUrl) return;
+      const div = document.createElement('div');
+      div.className = 'media-preview';
+      const vw = document.createElement('div');
+      vw.className = 'video-wrap';
+      const embed = toEmbedUrl(piece.mediaUrl);
+      if (embed.type === 'iframe') {
+        const f = document.createElement('iframe');
+        f.src = embed.src;
+        f.allow = 'autoplay; encrypted-media; picture-in-picture';
+        f.allowFullscreen = true;
+        vw.appendChild(f);
+      } else if (embed.type === 'video') {
+        const v = document.createElement('video');
+        v.src = embed.src;
+        v.controls = true;
+        vw.appendChild(v);
+      } else {
+        vw.innerHTML = `<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted-soft);font-style:italic;">Not a recognized video URL.</div>`;
+      }
+      div.appendChild(vw);
+      if (piece.caption) {
+        const cap = document.createElement('div');
+        cap.className = 'media-caption';
+        cap.textContent = piece.caption;
+        div.appendChild(cap);
+      }
+      wrap.appendChild(div);
+    }
+  }
+
+  function toEmbedUrl(url) {
+    if (!url) return { type: 'none' };
+    try {
+      const u = new URL(url);
+      const host = u.hostname.replace(/^www\./, '');
+      if (host === 'youtube.com' || host === 'm.youtube.com') {
+        const v = u.searchParams.get('v');
+        if (v) return { type: 'iframe', src: `https://www.youtube.com/embed/${v}` };
+      }
+      if (host === 'youtu.be') {
+        const id = u.pathname.replace(/^\//, '');
+        if (id) return { type: 'iframe', src: `https://www.youtube.com/embed/${id}` };
+      }
+      if (host === 'vimeo.com') {
+        const id = u.pathname.replace(/^\//, '').split('/')[0];
+        if (/^\d+$/.test(id)) return { type: 'iframe', src: `https://player.vimeo.com/video/${id}` };
+      }
+      if (/\.(mp4|webm|ogg|mov|m4v)$/i.test(u.pathname)) return { type: 'video', src: url };
+      if (url.includes('/embed/')) return { type: 'iframe', src: url };
+      return { type: 'video', src: url };
+    } catch (e) {
+      return { type: 'none' };
+    }
+  }
+
+  function renderPeople() {
+    const root = document.getElementById('person-list');
+    root.innerHTML = '';
+    const proj = currentProject();
+    if (!proj) return;
+    proj.people.forEach((person) => {
+      const div = document.createElement('div');
+      div.className = 'person';
+      div.innerHTML = `
+        <button class="del" title="Delete">×</button>
+        <input class="pname" type="text" value="${escapeAttr(person.name)}" placeholder="Name" />
+        <textarea placeholder="Role, want, contradiction, voice.">${escapeHtml(person.bio)}</textarea>
+      `;
+      const delBtn = div.querySelector('.del');
+      const nameInput = div.querySelector('.pname');
+      const bioInput = div.querySelector('textarea');
+      nameInput.addEventListener('input', () => { person.name = nameInput.value; saveDebounced(); });
+      bioInput.addEventListener('input', () => { person.bio = bioInput.value; saveDebounced(); });
+      delBtn.addEventListener('click', () => {
+        if (confirm('Delete this entry?')) {
+          proj.people = proj.people.filter(x => x.id !== person.id);
+          save();
+          renderPeople();
+        }
+      });
+      root.appendChild(div);
+    });
+  }
+
+  function addProject() {
+    const p = blankProject('book');
+    state.projects.push(p);
+    state.selectedProjectId = p.id;
+    save();
+    renderAll();
+    setTimeout(() => document.getElementById('proj-name')?.focus(), 0);
+  }
+
+  function addPiece(type = 'text') {
+    const proj = currentProject();
+    if (!proj) return;
+    const c = blankPiece(type);
+    proj.pieces.push(c);
+    proj.selectedPieceId = c.id;
+    save();
+    renderAll();
+    setTimeout(() => document.getElementById('ch-title')?.focus(), 0);
+  }
+
+  function addPerson() {
+    const proj = currentProject();
+    if (!proj) return;
+    proj.people.push({ id: uid(), name: '', bio: '' });
+    save();
+    renderPeople();
+  }
+
+  function exportJSON() {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const proj = currentProject();
+    const name = proj ? `${slug(proj.name) || 'project'}-atelier` : 'atelier';
+    download(blob, `${name}.json`);
+  }
+
+  function exportMarkdown() {
+    const proj = currentProject();
+    if (!proj) { alert('No project to export.'); return; }
+    const labels = pieceLabels(proj);
+    const lines = [];
+    lines.push(`# ${proj.name || 'Untitled ' + labels.label}`);
+    lines.push(`*Type:* ${labels.label}`);
+    if (proj.description) lines.push(`\n> ${proj.description}`);
+    lines.push('');
+    if (proj.outline) { lines.push('## Notes / Outline\n'); lines.push(proj.outline); lines.push(''); }
+    if (proj.themes) { lines.push('## Ideas & Themes\n'); lines.push(proj.themes); lines.push(''); }
+    if (proj.people.length) {
+      lines.push(proj.type === 'book' ? '## Characters' : '## People');
+      proj.people.forEach(c => lines.push(`\n**${c.name || 'Unnamed'}.** ${c.bio || ''}`));
+      lines.push('');
+    }
+    if (proj.research) { lines.push('## References / Open Questions\n'); lines.push(proj.research); lines.push(''); }
+    proj.pieces.forEach((c, i) => {
+      lines.push(`\n## ${labels.piece} ${i + 1}: ${c.title || 'Untitled'}`);
+      lines.push(`*Type:* ${c.type} &middot; *Status:* ${STATUS_LABELS[c.status] || c.status}`);
+      if (c.type === 'text') {
+        if (c.summary) lines.push('\n**Summary.** ' + c.summary);
+        if (c.beats) lines.push('\n**Fragments.**\n' + c.beats);
+        if (c.notes) lines.push('\n**Notes.**\n' + c.notes);
+        if (c.draft) lines.push('\n**Draft.**\n\n' + c.draft);
+      } else if (c.type === 'image') {
+        if (c.mediaUrl && !c.mediaUrl.startsWith('data:')) lines.push(`\n![${c.alt || ''}](${c.mediaUrl})`);
+        else if (c.mediaUrl) lines.push('\n*(image stored locally in browser; not exported as URL)*');
+        if (c.caption) lines.push('\n*' + c.caption + '*');
+      } else if (c.type === 'video') {
+        if (c.mediaUrl) lines.push('\n[Video](' + c.mediaUrl + ')');
+        if (c.caption) lines.push('\n' + c.caption);
+      }
+    });
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown' });
+    download(blob, `${slug(proj.name) || 'project'}.md`);
+  }
+
+  // ============================================================
+  // READ VIEW — generate engaging styled HTML for a project
+  // ============================================================
+  function generateReadHTML(proj) {
+    const labels = pieceLabels(proj);
+    const title = proj.name || `Untitled ${labels.label}`;
+    const author = proj.author || '';
+    const desc = proj.description || '';
+    const today = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+
+    const css = readViewCSS();
+    let body = '';
+    if (proj.type === 'book') body = renderBookView(proj);
+    else if (proj.type === 'blog') body = renderBlogView(proj);
+    else if (proj.type === 'articles') body = renderArticlesView(proj);
+    else if (proj.type === 'photo-essay') body = renderPhotoEssayView(proj);
+    else body = renderMixedView(proj);
+
+    return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>${escapeHtml(title)}${author ? ' · ' + escapeHtml(author) : ''}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=Crimson+Pro:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<style>${css}</style>
+</head>
+<body class="read-${proj.type}">
+<main class="read-doc">
+  <header class="read-head">
+    <div class="read-eyebrow">${escapeHtml(labels.label)}${today ? ' · ' + today : ''}</div>
+    <h1 class="read-title">${escapeHtml(title)}</h1>
+    ${desc ? `<p class="read-deck">${escapeHtml(desc)}</p>` : ''}
+    ${author ? `<p class="read-byline">By <span>${escapeHtml(author)}</span></p>` : ''}
+  </header>
+  ${body}
+  <footer class="read-foot">
+    <span>End</span>
+  </footer>
+</main>
+</body>
+</html>`;
+  }
+
+  function readViewCSS() {
+    return `
+:root {
+  --ink: #1c1612;
+  --ink-soft: #3a2f25;
+  --muted: #7a6b56;
+  --paper: #fbf6e8;
+  --bg: #f4ecd8;
+  --line: rgba(122, 90, 43, 0.18);
+  --gold: #b88a2c;
+  --burgundy: #7a1f2b;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: 'Crimson Pro', Georgia, 'Iowan Old Style', serif;
+  font-size: 19px;
+  line-height: 1.7;
+  -webkit-font-smoothing: antialiased;
+}
+.read-doc {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 80px 28px 120px;
+  background: var(--paper);
+  min-height: 100vh;
+  box-shadow: 0 0 60px rgba(74, 52, 24, 0.08);
+}
+.read-head { text-align: center; margin-bottom: 56px; }
+.read-eyebrow {
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.32em;
+  color: var(--gold);
+  font-weight: 700;
+  margin-bottom: 18px;
+}
+.read-title {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-size: 64px;
+  font-weight: 400;
+  line-height: 1.05;
+  margin: 0 0 18px;
+  letter-spacing: -0.015em;
+}
+.read-deck {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-style: italic;
+  font-size: 24px;
+  color: var(--ink-soft);
+  line-height: 1.35;
+  margin: 12px auto 24px;
+  max-width: 560px;
+}
+.read-byline {
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.22em;
+  color: var(--muted);
+  font-weight: 500;
+  margin: 0;
+}
+.read-byline span { color: var(--ink); font-weight: 600; }
+.read-foot {
+  text-align: center;
+  margin-top: 80px;
+  padding-top: 32px;
+  border-top: 1px solid var(--line);
+  font-family: 'Inter', sans-serif;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.32em;
+  color: var(--muted);
+}
+.read-foot span::before { content: '◆'; margin-right: 10px; color: var(--gold); }
+.read-foot span::after { content: '◆'; margin-left: 10px; color: var(--gold); }
+
+/* Generic prose */
+.prose p { margin: 0 0 1.1em; }
+.prose p:first-child::first-letter {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-size: 4.6em;
+  float: left;
+  line-height: 0.85;
+  padding: 6px 10px 0 0;
+  color: var(--burgundy);
+  font-weight: 400;
+}
+.no-dropcap p:first-child::first-letter {
+  font-size: inherit;
+  float: none;
+  padding: 0;
+  color: inherit;
+  font-family: inherit;
+}
+
+/* Table of contents */
+.toc {
+  margin: 0 0 64px;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.toc li {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 12px 0;
+  border-bottom: 1px dashed var(--line);
+  font-family: 'Crimson Pro', Georgia, serif;
+}
+.toc li:last-child { border-bottom: none; }
+.toc .toc-num {
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  color: var(--gold);
+  font-weight: 700;
+  min-width: 92px;
+}
+.toc .toc-title {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-size: 22px;
+  color: var(--ink);
+  text-decoration: none;
+  flex: 1;
+}
+.toc .toc-title:hover { color: var(--burgundy); }
+.toc .toc-words {
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* Book chapter */
+.chapter {
+  margin-top: 96px;
+  padding-top: 48px;
+  border-top: 1px solid var(--line);
+}
+.chapter:first-of-type { border-top: none; padding-top: 0; }
+.chapter-num {
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.32em;
+  color: var(--gold);
+  font-weight: 700;
+  text-align: center;
+  margin-bottom: 14px;
+}
+.chapter-title {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-size: 40px;
+  font-weight: 400;
+  text-align: center;
+  margin: 0 0 8px;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+.chapter-ornament {
+  text-align: center;
+  margin: 18px 0 36px;
+  color: var(--gold);
+  font-size: 14px;
+  letter-spacing: 1em;
+}
+
+/* Blog post */
+.post {
+  margin-bottom: 88px;
+  padding-bottom: 64px;
+  border-bottom: 1px solid var(--line);
+}
+.post:last-child { border-bottom: none; }
+.post-meta {
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.22em;
+  color: var(--muted);
+  margin-bottom: 12px;
+}
+.post-meta .pill {
+  display: inline-block;
+  padding: 2px 8px;
+  background: rgba(184,138,44,0.14);
+  color: var(--gold);
+  border-radius: 3px;
+  font-weight: 700;
+  margin-right: 10px;
+}
+.post-title {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-size: 36px;
+  font-weight: 400;
+  margin: 0 0 18px;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+
+/* Article */
+.article {
+  margin-bottom: 120px;
+  padding-bottom: 64px;
+  border-bottom: 2px solid var(--line);
+}
+.article:last-child { border-bottom: none; }
+.article-kicker {
+  font-family: 'Inter', sans-serif;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.32em;
+  color: var(--gold);
+  font-weight: 700;
+  margin-bottom: 16px;
+}
+.article-title {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-size: 48px;
+  font-weight: 400;
+  margin: 0 0 24px;
+  line-height: 1.05;
+  letter-spacing: -0.015em;
+}
+
+/* Photo essay */
+.read-photo-essay .read-doc { max-width: 920px; }
+.photo-piece {
+  margin-bottom: 88px;
+  text-align: center;
+}
+.photo-piece img {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+  box-shadow: 0 10px 40px rgba(74, 52, 24, 0.18);
+}
+.photo-piece .photo-caption {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-style: italic;
+  font-size: 18px;
+  color: var(--ink-soft);
+  margin: 18px auto 0;
+  max-width: 560px;
+  line-height: 1.45;
+}
+.photo-piece .photo-title {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-size: 26px;
+  margin: 0 0 14px;
+  font-weight: 400;
+}
+
+/* Inline image / video */
+.media {
+  margin: 36px 0;
+  text-align: center;
+}
+.media img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 4px;
+  box-shadow: 0 6px 24px rgba(74, 52, 24, 0.14);
+}
+.media .video-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #1c1612;
+  border-radius: 4px;
+  overflow: hidden;
+  box-shadow: 0 6px 24px rgba(74, 52, 24, 0.14);
+}
+.media .video-wrap iframe,
+.media .video-wrap video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+.media .caption {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-style: italic;
+  font-size: 15px;
+  color: var(--muted);
+  margin: 12px auto 0;
+  max-width: 520px;
+  text-align: center;
+}
+
+.empty-piece {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-style: italic;
+  color: var(--muted);
+  text-align: center;
+  margin: 60px 0;
+}
+
+@media print {
+  body { background: #fff; }
+  .read-doc { box-shadow: none; padding: 24px; max-width: 100%; }
+  .chapter { page-break-before: always; }
+  .chapter:first-of-type { page-break-before: auto; }
+}
+@media (max-width: 680px) {
+  .read-doc { padding: 48px 18px 80px; }
+  .read-title { font-size: 44px; }
+  .read-deck { font-size: 19px; }
+  .chapter-title { font-size: 30px; }
+  .article-title { font-size: 34px; }
+  .post-title { font-size: 28px; }
+}
+`;
+  }
+
+  // Split a plain-text draft into <p> blocks. Treats blank lines as paragraph breaks;
+  // if there are no blank lines, falls back to single newlines.
+  function paragraphize(text) {
+    if (!text || !text.trim()) return '';
+    const norm = text.replace(/\r\n/g, '\n');
+    const blocks = /\n\s*\n/.test(norm) ? norm.split(/\n\s*\n+/) : norm.split(/\n+/);
+    return blocks.map(b => b.trim()).filter(Boolean).map(b => `<p>${escapeHtml(b).replace(/\n/g, '<br>')}</p>`).join('\n');
+  }
+
+  function renderMediaBlock(piece, opts = {}) {
+    if (piece.type === 'image' && piece.mediaUrl) {
+      const cap = piece.caption ? `<div class="caption">${escapeHtml(piece.caption)}</div>` : '';
+      return `<div class="media"><img src="${escapeAttr(piece.mediaUrl)}" alt="${escapeAttr(piece.alt || piece.title || '')}" />${cap}</div>`;
+    }
+    if (piece.type === 'video' && piece.mediaUrl) {
+      const embed = toEmbedUrl(piece.mediaUrl);
+      let inner = '';
+      if (embed.type === 'iframe') inner = `<iframe src="${escapeAttr(embed.src)}" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
+      else if (embed.type === 'video') inner = `<video src="${escapeAttr(embed.src)}" controls></video>`;
+      else inner = `<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-style:italic;">Video URL not recognized</div>`;
+      const cap = piece.caption ? `<div class="caption">${escapeHtml(piece.caption)}</div>` : '';
+      return `<div class="media"><div class="video-wrap">${inner}</div>${cap}</div>`;
+    }
+    return '';
+  }
+
+  function renderBookView(proj) {
+    const toc = proj.pieces.map((c, i) => {
+      const w = countWords(pieceText(c));
+      return `<li><span class="toc-num">Chapter ${i + 1}</span><a class="toc-title" href="#ch-${c.id}">${escapeHtml(c.title || 'Untitled')}</a><span class="toc-words">${w.toLocaleString()} words</span></li>`;
+    }).join('');
+    const chapters = proj.pieces.map((c, i) => {
+      let body = '';
+      if (c.type === 'text') {
+        body = c.draft ? `<div class="prose">${paragraphize(c.draft)}</div>` : '<div class="empty-piece">No draft yet.</div>';
+      } else {
+        body = renderMediaBlock(c) || '<div class="empty-piece">Media missing.</div>';
+      }
+      return `<section class="chapter" id="ch-${c.id}">
+  <div class="chapter-num">Chapter ${i + 1}</div>
+  <h2 class="chapter-title">${escapeHtml(c.title || 'Untitled')}</h2>
+  <div class="chapter-ornament">◆ ◆ ◆</div>
+  ${body}
+</section>`;
+    }).join('\n');
+    return `<ul class="toc">${toc}</ul>\n${chapters}`;
+  }
+
+  function renderBlogView(proj) {
+    return proj.pieces.map((c, i) => {
+      const meta = `<div class="post-meta"><span class="pill">${escapeHtml(c.type)}</span>Post ${i + 1}${c.status && c.status !== 'idea' ? ' · ' + c.status : ''}</div>`;
+      let body = '';
+      if (c.type === 'text') {
+        body = c.draft ? `<div class="prose no-dropcap">${paragraphize(c.draft)}</div>` : '<div class="empty-piece">Draft empty.</div>';
+      } else {
+        body = renderMediaBlock(c);
+      }
+      return `<article class="post">
+  ${meta}
+  <h2 class="post-title">${escapeHtml(c.title || 'Untitled')}</h2>
+  ${body}
+</article>`;
+    }).join('\n');
+  }
+
+  function renderArticlesView(proj) {
+    return proj.pieces.map((c, i) => {
+      const kicker = `<div class="article-kicker">Article ${i + 1} · ${escapeHtml(c.type)}</div>`;
+      let body = '';
+      if (c.type === 'text') {
+        body = c.draft ? `<div class="prose">${paragraphize(c.draft)}</div>` : '<div class="empty-piece">Draft empty.</div>';
+      } else {
+        body = renderMediaBlock(c);
+      }
+      return `<article class="article">
+  ${kicker}
+  <h2 class="article-title">${escapeHtml(c.title || 'Untitled')}</h2>
+  ${body}
+</article>`;
+    }).join('\n');
+  }
+
+  function renderPhotoEssayView(proj) {
+    return proj.pieces.map((c) => {
+      if (c.type === 'image' && c.mediaUrl) {
+        const cap = c.caption ? `<div class="photo-caption">${escapeHtml(c.caption)}</div>` : '';
+        const title = c.title ? `<h2 class="photo-title">${escapeHtml(c.title)}</h2>` : '';
+        return `<figure class="photo-piece">${title}<img src="${escapeAttr(c.mediaUrl)}" alt="${escapeAttr(c.alt || c.title || '')}" />${cap}</figure>`;
+      }
+      if (c.type === 'video' && c.mediaUrl) {
+        return `<div class="photo-piece">${c.title ? `<h2 class="photo-title">${escapeHtml(c.title)}</h2>` : ''}${renderMediaBlock(c)}</div>`;
+      }
+      if (c.type === 'text' && c.draft) {
+        return `<div class="photo-piece"><div class="prose no-dropcap">${paragraphize(c.draft)}</div></div>`;
+      }
+      return '';
+    }).filter(Boolean).join('\n');
+  }
+
+  function renderMixedView(proj) {
+    return proj.pieces.map((c, i) => {
+      const kicker = `<div class="article-kicker">Entry ${i + 1} · ${escapeHtml(c.type)}</div>`;
+      let body = '';
+      if (c.type === 'text') {
+        body = c.draft ? `<div class="prose no-dropcap">${paragraphize(c.draft)}</div>` : '';
+      } else {
+        body = renderMediaBlock(c);
+      }
+      if (!body) return '';
+      return `<article class="article">
+  ${kicker}
+  ${c.title ? `<h2 class="article-title">${escapeHtml(c.title)}</h2>` : ''}
+  ${body}
+</article>`;
+    }).filter(Boolean).join('\n');
+  }
+
+  function openReadView() {
+    const proj = currentProject();
+    if (!proj) { alert('No project to read.'); return; }
+    const html = generateReadHTML(proj);
+    const w = window.open('', '_blank');
+    if (!w) { alert('Popup blocked. Allow popups for this site, or use Export HTML instead.'); return; }
+    w.document.open();
+    w.document.write(html);
+    w.document.close();
+  }
+
+  function exportHTML() {
+    const proj = currentProject();
+    if (!proj) { alert('No project to export.'); return; }
+    const html = generateReadHTML(proj);
+    const blob = new Blob([html], { type: 'text/html' });
+    download(blob, `${slug(proj.name) || 'project'}.html`);
+  }
+
+  function importJSON(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(reader.result);
+        if (!confirm('This will replace everything currently in Atelier. Continue?')) return;
+        state = Object.assign(blankState(), parsed);
+        if (!state.projects || state.projects.length === 0) {
+          const p = blankProject('book');
+          state.projects = [p];
+          state.selectedProjectId = p.id;
+        }
+        if (!state.selectedProjectId) state.selectedProjectId = state.projects[0].id;
+        save();
+        renderAll();
+      } catch (e) {
+        alert('Could not parse that file.');
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function download(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function slug(s) {
+    return (s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50);
+  }
+
+  function escapeHtml(s) {
+    return (s || '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  }
+  function escapeAttr(s) {
+    return (s || '').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  }
+
+  function renderAll() {
+    renderProjectStrip();
+    refreshProjectInputs();
+    renderPieceList();
+    renderEditor();
+    renderPeople();
+    flashSaved();
+  }
+
+  // Bind project-level inputs
+  bindProjectInput('proj-name', 'name', { rerender: () => { renderProjectStrip(); } });
+  bindProjectInput('proj-author', 'author');
+  bindProjectInput('proj-desc', 'description');
+  bindProjectInput('proj-type', 'type', { rerender: () => { refreshProjectInputs(); renderProjectStrip(); renderPieceList(); renderEditor(); flashSaved(); } });
+  bindProjectInput('outline', 'outline');
+  bindProjectInput('themes', 'themes');
+  bindProjectInput('research', 'research');
+
+  // Buttons
+  document.getElementById('add-text').addEventListener('click', () => addPiece('text'));
+  document.getElementById('add-image').addEventListener('click', () => addPiece('image'));
+  document.getElementById('add-video').addEventListener('click', () => addPiece('video'));
+  document.getElementById('add-person').addEventListener('click', addPerson);
+  document.getElementById('read-view').addEventListener('click', openReadView);
+  document.getElementById('export-html').addEventListener('click', exportHTML);
+  document.getElementById('export-json').addEventListener('click', exportJSON);
+  document.getElementById('export-md').addEventListener('click', exportMarkdown);
+  document.getElementById('import-json').addEventListener('click', () => document.getElementById('file-input').click());
+  document.getElementById('file-input').addEventListener('change', (e) => {
+    const f = e.target.files?.[0];
+    if (f) importJSON(f);
+    e.target.value = '';
+  });
+
+  renderAll();
+})();
+</script>
+</body>
+</html>

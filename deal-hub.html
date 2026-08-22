@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TM Capital. Deal Hub.</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;1,500&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root{ --gold:#b08d57; --gold2:#876a37; --gold-pale:#c4a46d; --ink:#0b0e13; --paper:#f2ede3; --card:#ffffff;
+    --slate:#6e665d; --mute:#9a9183; --line:#e6ddcb; --line2:#efe8d9; --good:#4f8a62; --blue:#557aa0; --rust:#b0573f;
+    --mono:'JetBrains Mono',ui-monospace,Menlo,monospace; }
+  *{box-sizing:border-box} html,body{margin:0;padding:0}
+  body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:
+    radial-gradient(1200px 540px at 84% -10%,rgba(176,141,87,.10),transparent 62%), var(--paper);
+    color:#211c16;min-height:100dvh;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1080px;margin:0 auto;padding:40px 28px 80px}
+  .top{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;flex-wrap:wrap}
+  .brand .micro{display:inline-flex;align-items:center;gap:10px;text-transform:uppercase;letter-spacing:.18em;font-size:11px;font-weight:600;color:var(--gold)}
+  .brand .micro::before{content:"";width:28px;height:1px;background:var(--gold);display:inline-block}
+  .wm{font-family:'Playfair Display',Georgia,serif;font-weight:600;font-size:30px;letter-spacing:.01em;margin:14px 0 0}
+  .wm .d{color:var(--gold)}
+  .wm .sub{font-family:'Inter';font-size:13px;font-weight:500;color:var(--slate);letter-spacing:0;margin-left:10px}
+  .actions{display:flex;align-items:center;gap:10px}
+  .btn{border:1px solid var(--line);background:var(--card);color:#211c16;border-radius:9px;padding:9px 15px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;text-decoration:none;display:inline-flex;align-items:center;gap:7px;transition:.14s}
+  .btn:hover{border-color:var(--gold-pale);transform:translateY(-1px);box-shadow:0 8px 22px rgba(11,14,19,.06)}
+  .btn.gold{background:var(--gold);border-color:var(--gold);color:#15110b}
+  .btn.gold:hover{background:var(--gold-pale)}
+  .btn.ghost{background:transparent;border:none;color:var(--slate);font-weight:600;padding:8px 6px}
+  .btn.ghost:hover{color:var(--gold);transform:none;box-shadow:none}
+  .rule{height:1px;background:var(--line);margin:30px 0 26px}
+  .seclabel{display:inline-flex;align-items:center;gap:10px;text-transform:uppercase;letter-spacing:.18em;font-size:11px;font-weight:600;color:var(--gold);margin-bottom:16px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:18px}
+  .deal{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px 20px 16px;display:flex;flex-direction:column;transition:.14s}
+  .deal:hover{box-shadow:0 14px 36px rgba(11,14,19,.07);border-color:var(--gold-pale)}
+  .deal .dh{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+  .deal .nm{font-family:'Playfair Display',serif;font-weight:600;font-size:21px;line-height:1.12}
+  .deal .mode{font-size:9px;letter-spacing:.1em;text-transform:uppercase;font-weight:700;color:var(--gold2);border:1px solid var(--line);border-radius:999px;padding:3px 9px;white-space:nowrap}
+  .deal .sect{font-size:12.5px;color:var(--slate);margin-top:3px}
+  .stats{display:flex;gap:18px;flex-wrap:wrap;margin:14px 0 4px}
+  .stat .lab{font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);font-weight:700}
+  .stat .v{font-family:var(--mono);font-size:18px;font-weight:600;margin-top:2px}
+  .mods{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0 14px;min-height:22px}
+  .mod{font-size:9.5px;letter-spacing:.04em;font-weight:700;text-transform:uppercase;border-radius:5px;padding:3px 8px;border:1px solid transparent}
+  .mod.on{background:rgba(176,141,87,.13);color:var(--gold2);border-color:rgba(176,141,87,.34)}
+  .mod.off{background:transparent;color:var(--mute);border-color:var(--line2)}
+  .opens{display:flex;gap:7px;flex-wrap:wrap;border-top:1px solid var(--line2);padding-top:13px;margin-top:auto}
+  .open{font-size:11.5px;font-weight:600;color:#211c16;background:var(--paper);border:1px solid var(--line);border-radius:7px;padding:6px 10px;cursor:pointer;font-family:inherit;transition:.12s}
+  .open:hover{border-color:var(--gold);color:var(--gold2)}
+  .open.primary{background:var(--ink);color:#f4f1ea;border-color:var(--ink)}
+  .open.primary:hover{background:#1a2230;color:#fff}
+  .open.accent{background:rgba(176,141,87,.13);border-color:rgba(176,141,87,.5);color:var(--gold2);font-weight:700}
+  .open.accent:hover{background:var(--gold);border-color:var(--gold);color:#15110b}
+  .upd{font-size:10.5px;color:var(--mute);margin-top:11px}
+  .empty{grid-column:1/-1;text-align:center;color:var(--slate);padding:54px 20px;border:1px dashed var(--line);border-radius:14px;background:rgba(255,255,255,.5)}
+  .empty h3{font-family:'Playfair Display',serif;font-weight:600;font-size:22px;margin:0 0 8px;color:#211c16}
+  .foot{margin-top:46px;font-size:12px;color:var(--slate);line-height:1.6}
+  .foot a{color:var(--gold2);text-decoration:none;font-weight:600}
+  .foot .sep{color:var(--gold)}
+  /* login */
+  #login{position:fixed;inset:0;z-index:9500;background:#0b0e13;color:#f4f1ea;display:flex;align-items:center;justify-content:center}
+  #login .box{max-width:340px;width:100%;padding:26px;text-align:center}
+  #login .lwm{font-family:'Playfair Display',Georgia,serif;font-size:32px;font-weight:600}
+  #login .lwm .d{color:var(--gold)}
+  #login .lsub{font-size:10px;letter-spacing:.22em;text-transform:uppercase;color:var(--gold);font-weight:600;margin:7px 0 28px}
+  #login input{width:100%;box-sizing:border-box;padding:12px 13px;margin-bottom:10px;border:1px solid #2b313b;border-radius:6px;background:#141821;color:#fff;font:inherit;font-size:14px}
+  #login button{width:100%;padding:12px;background:var(--gold);color:#0b0e13;border:none;border-radius:6px;font-weight:700;font-size:13px;letter-spacing:.04em;cursor:pointer;font-family:inherit}
+  #login .err{color:#d98c8c;font-size:12.5px;line-height:1.55;margin-top:12px;min-height:16px}
+  #login .note{color:#6a6560;font-size:11px;margin-top:18px}
+  .loading{grid-column:1/-1;text-align:center;color:var(--mute);padding:40px;font-size:13px}
+</style>
+</head>
+<body>
+  <div id="login">
+    <div class="box">
+      <div class="lwm">TM&nbsp;Capital<span class="d">.</span></div>
+      <div class="lsub">Deal Hub</div>
+      <input id="email" type="email" placeholder="Team email" autocomplete="username">
+      <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
+      <button id="signin">Sign in</button>
+      <div class="err" id="err"></div>
+      <div class="note">Shared team access · confidential</div>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <div class="top">
+      <div class="brand">
+        <span class="micro">Decision Architects</span>
+        <div class="wm">TM&nbsp;Capital<span class="d">.</span> <span class="sub">Deal Hub</span></div>
+      </div>
+      <div class="actions">
+        <button class="btn gold" id="newDeal">＋ New deal</button>
+        <a class="btn" href="index.html">All tools</a>
+        <button class="btn ghost" id="signout" title="Sign out">⏻ Sign out</button>
+      </div>
+    </div>
+    <div class="rule"></div>
+    <div class="seclabel" id="seclabel">Engagements</div>
+    <div class="grid" id="deals"><div class="loading">Loading deals…</div></div>
+    <div class="foot">
+      One engagement, every tool. The Modeling &amp; Funding Studio, the Valuation &amp; Synergy Model, the Buyer Universe Map and the Capital &amp; Debt Map all read and write the same deal record, so the company and the financial core flow between them.
+      <br><span class="sep">·</span> The <b>Equity story</b> is generated inside the Studio from that shared record: campaign-aware, drafted from the live model and the playbook intelligence, with the formatted, citation-backed leave-behind one click away.
+      <br><span class="sep">·</span> Open a deal in any tool from its card; your work saves back to the shared record.
+    </div>
+  </div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+(function(){
+  var SB_URL='https://gqfenyizbrpxcuwutdkc.supabase.co';
+  var SB_KEY='sb_publishable_lSoh_2_nmdSRBSzeJRI88Q__L0I0rcc';
+  var TOOLS=[
+    {key:'modeling',  label:'Studio',        url:'modeling-studio.html',  primary:true},
+    {key:'valuation', label:'Valuation',     url:'mandate-assessment.html'},
+    {key:'buyerMap',  label:'Buyer Map',     url:'buyer-map.html'},
+    {key:'capitalDebt',label:'Capital & Debt',url:'capital-debt-map.html'},
+    // The equity story now lives inside the Studio: campaign-aware, drafted from the
+    // live model, with the formatted leave-behind. Open the Studio straight to it.
+    {key:'story',     label:'Story', openLabel:'Equity story', url:'modeling-studio.html?view=story', accent:true}
+  ];
+  var sb=null;
+  var SB_HOST=SB_URL.replace(/^https?:\/\//,'');
+
+  // A paused Supabase project has its subdomain pulled from DNS, so fetch() dies at
+  // the network layer and supabase-js can only report a bare "Failed to fetch" — which
+  // reads like a rejected password. Detect that class of failure and name the cause.
+  function isNetworkErr(e){
+    if(!e) return false;
+    if(e.name==='AuthRetryableFetchError'||e.name==='TypeError'||e.name==='AbortError') return true;
+    var m=String((e&&e.message)||e).toLowerCase();
+    return m.indexOf('failed to fetch')>=0 || m.indexOf('networkerror')>=0
+        || m.indexOf('load failed')>=0    || m.indexOf('fetch failed')>=0
+        || m.indexOf('network request failed')>=0;
+  }
+  var STORE_DOWN='Cannot reach the deal store at '+SB_HOST+'. This is a connection failure, not a bad password \u2014 the Supabase project is most likely paused (free-tier projects pause after about a week idle). Resume it in the Supabase dashboard, then reload.';
+  var STORE_WAKING='The deal store at '+SB_HOST+' is reachable but not answering yet (it is probably still starting up after a pause). Give it a minute and reload.';
+  function isGatewayErr(e){
+    if(!e) return false;
+    if(e.status>=500) return true;
+    var m=String((e&&e.message)||e).toLowerCase();
+    return m.indexOf('bad gateway')>=0 || m.indexOf('service unavailable')>=0 || m.indexOf('gateway time')>=0;
+  }
+  function errMsg(e){
+    if(isGatewayErr(e)) return STORE_WAKING;
+    if(!isNetworkErr(e)) return String((e&&e.message)||e||'Something went wrong.');
+    if(navigator.onLine===false) return 'You appear to be offline. Reconnect and try again.';
+    return STORE_DOWN;
+  }
+  // Say the backend is down before anyone types a password into a form that cannot work.
+  // Resolves to '' when healthy, otherwise the message explaining what is wrong.
+  function probeStore(){
+    var ctl=(typeof AbortController!=='undefined')?new AbortController():null;
+    var t=ctl?setTimeout(function(){ctl.abort();},8000):null;
+    return fetch(SB_URL+'/auth/v1/health',{headers:{apikey:SB_KEY},signal:ctl?ctl.signal:undefined})
+      .then(function(res){ if(t)clearTimeout(t); return res.status>=500 ? STORE_WAKING : ''; })
+      .catch(function(e){ if(t)clearTimeout(t); return errMsg(e); });
+  }
+
+  function $(id){return document.getElementById(id);}
+  function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c];});}
+  function num(v){var n=parseFloat(v);return isNaN(n)?0:n;}
+  function money(n){ if(n==null||isNaN(n)||n===0)return '–'; var a=Math.abs(n); var s=(a>=1000?(n/1000).toFixed(a>=10000?0:1)+'B':n.toFixed(a<10?1:0)+'M'); return '$'+s; }
+  function pct(n){ return (n==null||isNaN(n))?'–':(n).toFixed(n<10?1:0)+'%'; }
+  function ago(ts){ if(!ts)return ''; var d=new Date(ts), now=new Date(), s=(now-d)/1000; if(s<3600)return Math.max(1,Math.round(s/60))+'m ago'; if(s<86400)return Math.round(s/3600)+'h ago'; if(s<2592000)return Math.round(s/86400)+'d ago'; return d.toLocaleDateString(); }
+
+  // Summarise a deal from its shared data.financials (+ any tool slices present).
+  function summarise(data){
+    data=data||{}; var f=data.financials||{};
+    var rev=num(f.revenue), mgn=num(f.ebitdaMargin), adj=rev*mgn/100+num(f.addBacks), mult=num(f.multiple);
+    var nd=num(f.debt)-num(f.cash), evMid=adj*mult, sp=1;
+    // prefer the modeling pack's own range if present
+    var pack=(data.modeling&&data.modeling.narrative)||null, val=pack&&pack.exhibits&&pack.exhibits.valuation;
+    var evLo, evHi, eqLo, eqHi;
+    if(val){ evLo=val.evLo; evHi=val.evHi; eqLo=val.eqLo; eqHi=val.eqHi; }
+    else { evLo=adj*Math.max(mult-sp,0); evHi=adj*(mult+sp); eqLo=evLo-nd; eqHi=evHi-nd; }
+    var sector=''; try{ sector=(data.modeling&&data.modeling.company&&data.modeling.company.sector)||''; }catch(e){}
+    return { rev:rev, adj:adj, mult:mult, evLo:evLo, evHi:evHi, eqLo:eqLo, eqHi:eqHi, sector:sector,
+      hasVal:(evHi>0), present:{ modeling:!!data.modeling, valuation:!!data.valuation, buyerMap:!!data.buyerMap, capitalDebt:!!data.capitalDebt, story:!!(data.modeling||data.story) } };
+  }
+
+  function openIn(url, id){ try{ localStorage.setItem('tmcap_open', id); }catch(e){} location.href=url; }
+
+  function renderDeals(list){
+    var box=$('deals');
+    $('seclabel').textContent = list.length ? ('Engagements · '+list.length) : 'Engagements';
+    if(!list.length){ box.innerHTML='<div class="empty"><h3>No deals yet</h3>Create your first engagement and it becomes the shared record every tool reads from.</div>'; return; }
+    box.innerHTML = list.map(function(e){
+      var s=summarise(e.data);
+      var mods = TOOLS.map(function(t){ return '<span class="mod '+(s.present[t.key]?'on':'off')+'">'+t.label+'</span>'; }).join('');
+      var opens = TOOLS.map(function(t){ return '<button class="open'+(t.primary?' primary':'')+(t.accent?' accent':'')+'" data-url="'+t.url+'" data-id="'+esc(e.id)+'">'+(t.primary?'Open in ':'')+(t.openLabel||t.label)+' →</button>'; }).join('');
+      var stats = '<div class="stat"><div class="lab">Revenue</div><div class="v">'+money(s.rev)+'</div></div>'
+        + '<div class="stat"><div class="lab">Adj. EBITDA</div><div class="v">'+money(s.adj)+'</div></div>'
+        + (s.hasVal ? '<div class="stat"><div class="lab">Enterprise value</div><div class="v" style="color:var(--gold2)">'+money(s.evLo)+'–'+money(s.evHi)+'</div></div>' : '');
+      return '<div class="deal"><div class="dh"><div><div class="nm">'+esc(e.name||'Untitled')+'</div>'+(s.sector?'<div class="sect">'+esc(s.sector)+'</div>':'')+'</div>'
+        + '<span class="mode">'+esc(e.mode||'deal')+'</span></div>'
+        + '<div class="stats">'+stats+'</div>'
+        + '<div class="mods">'+mods+'</div>'
+        + '<div class="opens">'+opens+'</div>'
+        + '<div class="upd">Updated '+esc(ago(e.updated_at))+'</div></div>';
+    }).join('');
+    Array.prototype.forEach.call(box.querySelectorAll('.open'), function(b){ b.onclick=function(){ openIn(b.getAttribute('data-url'), b.getAttribute('data-id')); }; });
+  }
+  window.__renderDeals = renderDeals;   // testable with mock data
+
+  function dealsFail(e){ $('deals').innerHTML='<div class="empty"><h3>Could not load deals</h3>'+esc(errMsg(e))+'</div>'; }
+  function loadDeals(){
+    sb.from('engagements').select('id,name,mode,updated_at,data').order('updated_at',{ascending:false}).then(function(r){
+      if(r.error){ dealsFail(r.error); return; }
+      renderDeals(r.data||[]);
+    }, dealsFail);
+  }
+  function newDeal(){
+    var name=window.prompt('Name the new engagement (e.g. Project Atlas):'); if(name==null) return; name=name.trim()||'New engagement';
+    sb.from('engagements').insert({name:name, mode:'capital', anchor:'', data:{}}).select('id').single().then(function(r){
+      if(r.error){ alert('Could not create the deal: '+errMsg(r.error)); return; }
+      openIn('modeling-studio.html', r.data.id);
+    }, function(e){ alert('Could not create the deal: '+errMsg(e)); });
+  }
+  function signIn(){
+    var email=($('email').value||'').trim(), pw=$('pw').value, err=$('err'), b=$('signin');
+    err.textContent=''; b.disabled=true; b.textContent='Signing in…';
+    function done(){ b.disabled=false; b.textContent='Sign in'; }
+    sb.auth.signInWithPassword({email:email,password:pw}).then(function(r){
+      done();
+      if(r.error){ err.textContent=errMsg(r.error); return; }
+      onAuthed();
+    }, function(e){ done(); err.textContent=errMsg(e); });
+  }
+  function onAuthed(){ $('login').style.display='none'; loadDeals(); }
+
+  function boot(){
+    if(!window.supabase){
+      $('login').style.display='flex';
+      $('signin').disabled=true;
+      $('err').textContent='Could not load the Supabase client library from the CDN. Check the connection or any script blocker, then reload.';
+      $('deals').innerHTML='<div class="empty"><h3>Offline</h3>Could not load the Supabase client library.</div>';
+      return;
+    }
+    sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true}});
+    $('signin').onclick=signIn;
+    ['email','pw'].forEach(function(id){ $(id).onkeydown=function(e){ if(e.key==='Enter') signIn(); }; });
+    $('newDeal').onclick=newDeal;
+    $('signout').onclick=function(){ sb.auth.signOut().then(function(){ location.reload(); }); };
+    function showLogin(){
+      $('login').style.display='flex';
+      probeStore().then(function(msg){ if(msg){ $('err').textContent=msg; } });
+    }
+    sb.auth.getSession().then(function(r){
+      if(r.data&&r.data.session){ onAuthed(); } else { showLogin(); }
+    }, showLogin);
+  }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
+</script>
+</body>
+</html>

@@ -67,6 +67,11 @@
   #login input{width:100%;box-sizing:border-box;padding:12px 13px;margin-bottom:10px;border:1px solid #2b313b;border-radius:6px;background:#141821;color:#fff;font:inherit;font-size:14px}
   #login button{width:100%;padding:12px;background:var(--gold);color:#0b0e13;border:none;border-radius:6px;font-weight:700;font-size:13px;letter-spacing:.04em;cursor:pointer;font-family:inherit}
   #login .err{color:#d98c8c;font-size:12.5px;line-height:1.55;margin-top:12px;min-height:16px}
+  #login .err.ok{color:#8fbf90}
+  #login button.textlink{width:auto;padding:6px 2px;margin-top:9px;background:none;color:#8a8378;font-weight:500;font-size:12px;letter-spacing:0;text-decoration:underline;text-underline-offset:3px}
+  #login button.textlink:hover{color:var(--gold)}
+  #login button.textlink:disabled{opacity:.5;cursor:default;text-decoration:none}
+  #login .rechint{color:#8a8378;font-size:12px;line-height:1.55;margin:-4px 0 14px}
   #login .note{color:#6a6560;font-size:11px;margin-top:18px}
   .loading{grid-column:1/-1;text-align:center;color:var(--mute);padding:40px;font-size:13px}
 </style>
@@ -76,9 +81,18 @@
     <div class="box">
       <div class="lwm">TM&nbsp;Capital<span class="d">.</span></div>
       <div class="lsub">Deal Hub</div>
-      <input id="email" type="email" placeholder="Team email" autocomplete="username">
-      <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
-      <button id="signin">Sign in</button>
+      <div id="signinPanel">
+        <input id="email" type="email" placeholder="Team email" autocomplete="username">
+        <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
+        <button id="signin">Sign in</button>
+        <button id="forgot" class="textlink" type="button">Forgot password?</button>
+      </div>
+      <div id="recoverPanel" style="display:none">
+        <div class="rechint">Choose a new password for this account.</div>
+        <input id="pw1" type="password" placeholder="New password" autocomplete="new-password">
+        <input id="pw2" type="password" placeholder="Confirm new password" autocomplete="new-password">
+        <button id="setpw">Set password</button>
+      </div>
       <div class="err" id="err"></div>
       <div class="note">Shared team access · confidential</div>
     </div>
@@ -219,15 +233,56 @@
     }, function(e){ alert('Could not create the deal: '+errMsg(e)); });
   }
   function signIn(){
-    var email=($('email').value||'').trim(), pw=$('pw').value, err=$('err'), b=$('signin');
-    err.textContent=''; b.disabled=true; b.textContent='Signing in…';
+    var email=($('email').value||'').trim(), pw=$('pw').value, b=$('signin');
+    setErr(''); b.disabled=true; b.textContent='Signing in…';
     function done(){ b.disabled=false; b.textContent='Sign in'; }
     sb.auth.signInWithPassword({email:email,password:pw}).then(function(r){
       done();
-      if(r.error){ err.textContent=errMsg(r.error); return; }
+      if(r.error){ setErr(errMsg(r.error)); return; }
       onAuthed();
-    }, function(e){ done(); err.textContent=errMsg(e); });
+    }, function(e){ done(); setErr(errMsg(e)); });
   }
+  function setErr(msg, ok){ var e=$('err'); e.textContent=msg||''; e.className='err'+(ok?' ok':''); }
+
+  function showRecover(){
+    $('login').style.display='flex';
+    $('signinPanel').style.display='none';
+    $('recoverPanel').style.display='block';
+    setErr('');
+    $('pw1').focus();
+  }
+
+  // Mails a recovery link back to this same page, where the hash above picks it up.
+  function sendReset(){
+    var email=($('email').value||'').trim(), b=$('forgot');
+    if(!email){ setErr('Enter your team email above first, then choose Forgot password.'); $('email').focus(); return; }
+    b.disabled=true; b.textContent='Sending…';
+    function done(){ b.disabled=false; b.textContent='Forgot password?'; }
+    sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname}).then(function(r){
+      done();
+      if(r.error){ setErr(errMsg(r.error)); return; }
+      // Supabase answers the same way whether or not the address exists, so don't
+      // claim the mail was sent to a real account.
+      setErr('If '+email+' has an account, a reset link is on its way. Open it in this browser.', true);
+    }, function(e){ done(); setErr(errMsg(e)); });
+  }
+
+  function setPassword(){
+    var a=$('pw1').value, b2=$('pw2').value, b=$('setpw');
+    if(a.length<8){ setErr('Use at least 8 characters.'); return; }
+    if(a!==b2){ setErr('The two passwords do not match.'); return; }
+    b.disabled=true; b.textContent='Saving…';
+    function done(){ b.disabled=false; b.textContent='Set password'; }
+    sb.auth.updateUser({password:a}).then(function(r){
+      done();
+      if(r.error){ setErr(errMsg(r.error)); return; }
+      try{ history.replaceState(null,'',location.pathname+location.search); }catch(e){}
+      $('recoverPanel').style.display='none';
+      $('signinPanel').style.display='block';
+      onAuthed();
+    }, function(e){ done(); setErr(errMsg(e)); });
+  }
+
   function onAuthed(){ $('login').style.display='none'; loadDeals(); }
 
   function boot(){
@@ -235,6 +290,7 @@
       $('login').style.display='flex';
       $('signin').disabled=true;
       $('err').textContent='Could not load the Supabase client library from the CDN. Check the connection or any script blocker, then reload.';
+      $('forgot').disabled=true;
       $('deals').innerHTML='<div class="empty"><h3>Offline</h3>Could not load the Supabase client library.</div>';
       return;
     }
@@ -245,8 +301,23 @@
     $('signout').onclick=function(){ sb.auth.signOut().then(function(){ location.reload(); }); };
     function showLogin(){
       $('login').style.display='flex';
-      probeStore().then(function(msg){ if(msg){ $('err').textContent=msg; } });
+      probeStore().then(function(msg){ if(msg){ setErr(msg); } });
     }
+    $('forgot').onclick=sendReset;
+    $('setpw').onclick=setPassword;
+    ['pw1','pw2'].forEach(function(id){ $(id).onkeydown=function(e){ if(e.key==='Enter') setPassword(); }; });
+    sb.auth.onAuthStateChange(function(evt){ if(evt==='PASSWORD_RECOVERY') showRecover(); });
+
+    var hash=String(location.hash||'');
+    if(hash.indexOf('error')>=0){                       // expired or already-used link
+      var d=/error_description=([^&]*)/.exec(hash);
+      $('login').style.display='flex';
+      setErr(d ? decodeURIComponent(d[1].replace(/\+/g,' ')) : 'That link is no longer valid. Request a new one.');
+      try{ history.replaceState(null,'',location.pathname+location.search); }catch(e){}
+      return;
+    }
+    if(hash.indexOf('type=recovery')>=0){ showRecover(); return; }
+
     sb.auth.getSession().then(function(r){
       if(r.data&&r.data.session){ onAuthed(); } else { showLogin(); }
     }, showLogin);

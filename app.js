@@ -1100,8 +1100,9 @@
 
   async function fetchJSON(url, options = {}) {
     try {
-      // Strategy/backtest endpoints need longer timeout (fetches Yahoo Finance prices)
-      const timeout = url.includes('strategy/') || url.includes('backtest/') || url.includes('trade-signals') ? 120000 : 15000;
+      // Strategy/backtest endpoints need longer timeout (fetches Yahoo Finance / Polymarket history)
+      const timeout = url.includes('pm/backtest?refresh') ? 240000
+        : (url.includes('strategy/') || url.includes('backtest/') || url.includes('trade-signals') ? 120000 : 15000);
       const resp = await fetch(url, { ...options, signal: AbortSignal.timeout(timeout) });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       return await resp.json();
@@ -5688,23 +5689,151 @@ updateDataStatus(dataMode);
   // REGIME RUNNER UI — live automated paper trader status + head-to-head
   // =============================================
   let _regimeRunnerCache = null;
+  let _regimeRunnerLog = null;
+  let _regimeRunnerTrades = null;
+  let _regimeRunnerSpy = null;
+  let _regimeSourceStats = null;   // backtest WR/alpha per source — fallback for empty live books
+  let _regimeConcentration = null; // portfolio-level ticker concentration across all regimes
+  let _regimeSniper = null;        // live sniper detector status + standing placebo audit
+  let _showAutopilotPositions = false;
+  let _ledgerFilter = 'all';   // 'all' | 'closed' | 'open' | regimeId
+  let _ledgerLimit = 25;
+  let _apSignalFilter = null;  // null or a signal key like 'insider' — filters curve, hero, ledger
   async function fetchRegimeRunner() {
     try {
-      _regimeRunnerCache = await fetchJSON(`${CGI_BIN}/api.py/regimes/runner/book`);
+      const [status, log, trades, spy, sourceStats, concentration, sniper] = await Promise.all([
+        fetchJSON(`${CGI_BIN}/api.py/regimes/runner/status-all`),
+        fetchJSON(`${CGI_BIN}/api.py/regimes/runner/log?limit=12`).catch(() => null),
+        fetchJSON(`${CGI_BIN}/api.py/regimes/runner/trades-all?limit=200`).catch(() => null),
+        fetchJSON(`${CGI_BIN}/api.py/prices/SPY?days=30`).catch(() => null),
+        // Backtest WR per source — slow-ish, fail silently if it times out
+        _regimeSourceStats ? Promise.resolve(_regimeSourceStats) : fetchJSON(`${CGI_BIN}/api.py/regimes/signal-source-stats`).catch(() => null),
+        fetchJSON(`${CGI_BIN}/api.py/regimes/concentration`).catch(() => null),
+        fetchJSON(`${CGI_BIN}/api.py/regimes/sniper-status`).catch(() => null),
+      ]);
+      _regimeRunnerCache = status;
+      _regimeRunnerLog = log;
+      _regimeRunnerTrades = trades;
+      _regimeRunnerSpy = spy;
+      if (sourceStats && sourceStats.sources) _regimeSourceStats = sourceStats;
+      _regimeConcentration = concentration;
+      _regimeSniper = sniper;
     } catch (e) {
       console.warn('Regime runner fetch failed', e);
       _regimeRunnerCache = { error: String(e) };
     }
     renderRegimeRunner();
+    try { renderStrategyPivot(); } catch (_) {}
+    try { renderSmartMoney(); } catch (_) {}
+  }
+
+  // ===== STRATEGY PIVOT BANNER =====
+  // The strategy moved from equity stock-picking to prediction-market expression.
+  // This banner reframes the landing view: signals are the engine (kept), equity
+  // execution is paused, PM desks are the experimental expression layer. It reuses
+  // the autopilot cache for equity status and pulls PM book + backtest status once.
+  let _pmStatusCache = null, _pmBacktestCache = null;
+  async function renderStrategyPivot() {
+    const el = document.getElementById('strategy-pivot-inner');
+    if (!el) return;
+    const d = _regimeRunnerCache || {};
+    const regimes = d.regimes || [];
+    const haltedCount = regimes.filter(r => r.halt).length;
+    const eqEquity = (d.aggregate || {}).totalEquity || 0;
+    const eqPaused = haltedCount > 0 || !(d.state && d.state.running);
+    if (_pmStatusCache === null) { try { _pmStatusCache = await fetchJSON(`${CGI_BIN}/api.py/pm/books/status-all`); } catch (_) {} }
+    if (_pmBacktestCache === null) { try { _pmBacktestCache = await fetchJSON(`${CGI_BIN}/api.py/pm/backtest`); } catch (_) {} }
+    const pmAgg = (_pmStatusCache || {}).aggregate || {};
+    const bt = _pmBacktestCache || {};
+    let verdict;
+    if (bt && !bt.notRun && bt.structural) {
+      const a = bt.structural || {};
+      verdict = `Backtest on real Polymarket history: <b>A structural — measured</b> (edge on ~${a.mispricedDayPct ?? '—'}% of days, ~${a.avgEpisodeDays ?? '—'}d life). <b>B merger-arb</b> and <b>C lead-lag — not yet testable</b>: the signal themes (nuclear, biotech, chips, defense) and the liquid PM contracts (Fed, elections) don't overlap.`;
+    } else {
+      verdict = `Run the backtest in the PM Desks tab to validate the expression layer on real Polymarket history.`;
+    }
+    el.innerHTML = `
+      <div class="sp-head">
+        <div class="sp-headtext">
+          <div class="sp-kicker">Strategy</div>
+          <div class="sp-title">Signal Convergence <span class="sp-arrow">&rarr;</span> Prediction-Market Expression</div>
+          <div class="sp-sub">Equity stock-picking is paused. The convergence signal engine below now routes to prediction-market desks, not stock buys.</div>
+        </div>
+        <button class="sp-cta" id="sp-open-alpha" type="button">Open PM Desks &rarr;</button>
+      </div>
+      <div class="sp-tiles">
+        <div class="sp-tile paused"><div class="sp-tile-l">Equity execution</div><div class="sp-tile-v">${eqPaused ? 'Paused' : 'Running'}</div><div class="sp-tile-s">${haltedCount} books halted${eqEquity ? ` &middot; $${Math.round(eqEquity).toLocaleString()} frozen` : ''}</div></div>
+        <div class="sp-tile live"><div class="sp-tile-l">Signal engine</div><div class="sp-tile-v">Live</div><div class="sp-tile-s">12 sources, the durable asset</div></div>
+        <div class="sp-tile exp"><div class="sp-tile-l">PM expression</div><div class="sp-tile-v">Experimental</div><div class="sp-tile-s">${pmAgg.books || 2} paper books &middot; $${Math.round(pmAgg.capital || 20000).toLocaleString()}</div></div>
+      </div>
+      <div class="sp-verdict">${verdict}</div>`;
+    const btn = document.getElementById('sp-open-alpha');
+    if (btn) btn.onclick = () => document.querySelector('[data-view="alpha-edge"]')?.click();
+  }
+
+  // ===== SMART MONEY vs. THE PREDICTION MARKET (product centerpiece) =====
+  let _smartMoneyCache = null;
+  async function renderSmartMoney() {
+    const grid = document.getElementById('smartmoney-grid');
+    const metaEl = document.getElementById('smartmoney-meta');
+    if (!grid) return;
+    if (_smartMoneyCache === null) {
+      try { _smartMoneyCache = await fetchJSON(`${CGI_BIN}/api.py/policy-edge?limit=18`); } catch (_) {}
+    }
+    const d = _smartMoneyCache;
+    if (!d || !d.cards || !d.cards.length) {
+      grid.innerHTML = '<div class="pm-loading">No liquid policy markets matched right now.</div>';
+      return;
+    }
+    if (metaEl && d.meta) {
+      const bt = Object.entries(d.meta.byTheme || {}).map(([k, v]) => `${v} ${k.split(' ')[0].toLowerCase()}`).join(' · ');
+      metaEl.innerHTML = `${d.meta.matched} markets · ${bt}${d.meta.congress_live ? '' : ' · congressional feed offline'}`;
+    }
+    const themeCls = { 'Geopolitics / Defense': 'def', 'Crypto': 'crypto', 'Fed / Rates': 'fed', 'Tariffs / Trade': 'trade', 'Tech / Antitrust': 'tech', 'Cannabis': 'cannabis', 'Energy / Nuclear': 'energy' };
+    grid.innerHTML = d.cards.map(c => {
+      const sig = c.signal || {};
+      const chips = (sig.items || []).slice(0, 4).map(i =>
+        `<span class="sm-tik ${i.direction === 'bearish' ? 'bear' : 'bull'}" title="score ${i.score} · ${(i.sources || []).join(', ')}">${escapeHtml(i.ticker)} <b>${(+i.score).toFixed(0)}</b></span>`).join('');
+      const comms = (c.committees || []).slice(0, 3).map(x => `<span class="sm-comm">${escapeHtml(x)}</span>`).join('');
+      const vol = c.volume >= 1e6 ? `$${(c.volume / 1e6).toFixed(0)}M` : `$${Math.round(c.volume / 1e3)}k`;
+      const stateLabel = sig.count ? (sig.netLean === 'bullish' ? 'accumulating' : sig.netLean === 'bearish' ? 'distributing' : 'mixed') : 'quiet';
+      const stateCls = sig.netLean === 'bullish' ? 'bull' : (sig.netLean === 'bearish' ? 'bear' : 'mid');
+      return `<div class="sm-card edge-${c.edge || 'quiet'}">
+        <div class="sm-card-top">
+          <span class="sm-badge t-${themeCls[c.themeLabel] || 'def'}">${escapeHtml(c.themeLabel)}</span>
+          <span class="sm-vol">${vol} vol</span>
+        </div>
+        <div class="sm-q">${escapeHtml(c.question)}</div>
+        <div class="sm-odds-row">
+          <div class="sm-odds"><div class="sm-odds-n">${c.yesPct}%</div><div class="sm-odds-l">crowd</div></div>
+          <div class="sm-expr">
+            <div class="sm-expr-l">Equity expression: <b>${escapeHtml((c.sectors || [])[0] || '')}</b> <span class="sm-state ${stateCls}">smart money ${stateLabel}</span></div>
+            <div class="sm-tiks">${chips || '<span class="sm-quiet">no active convergence signals</span>'}</div>
+          </div>
+        </div>
+        ${comms ? `<div class="sm-comms"><span class="sm-comms-l">Jurisdiction</span>${comms}</div>` : ''}
+        <div class="sm-tell">${escapeHtml(c.tell)}</div>
+      </div>`;
+    }).join('');
   }
 
   async function _triggerRegimeCycle(kind) {
     const path = kind === 'entry' ? 'regimes/runner/trigger-entry' : 'regimes/runner/trigger-exit';
     try {
       const res = await fetchJSON(`${CGI_BIN}/api.py/${path}`);
-      const msg = kind === 'entry'
-        ? `Entry cycle: ${(res.opened || []).length} opened · ${(res.skipped || []).length} skipped`
-        : `Exit cycle: ${(res.closed || []).length} closed · ${res.stillOpen || 0} still open`;
+      // Multi-regime trigger returns {multi:true, results:{...}}; single returns the raw cycle
+      let msg;
+      if (res && res.multi && res.results) {
+        const sums = Object.entries(res.results).map(([rid, r]) => {
+          const count = kind === 'entry' ? (r.opened || []).length : (r.closed || []).length;
+          return `${rid}:${count}`;
+        }).join(' · ');
+        msg = `${kind === 'entry' ? 'Entry' : 'Exit'} cycle fired across ${Object.keys(res.results).length} regimes — ${sums}`;
+      } else {
+        msg = kind === 'entry'
+          ? `Entry cycle: ${(res.opened || []).length} opened · ${(res.skipped || []).length} skipped`
+          : `Exit cycle: ${(res.closed || []).length} closed · ${res.stillOpen || 0} still open`;
+      }
       if (typeof showToast === 'function') showToast(msg, 'success');
       else alert(msg);
       fetchRegimeRunner();
@@ -5728,6 +5857,41 @@ updateDataStatus(dataMode);
     } catch (e) { return iso; }
   }
 
+  // Toggle theme — also used by the prominent Autopilot toggle. Persists to localStorage.
+  function _toggleAutopilotTheme() {
+    const root = document.documentElement;
+    const cur = root.getAttribute('data-theme') || 'light';
+    const next = cur === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    try { localStorage.setItem('theme', next); } catch (_) {}
+    renderRegimeRunner();   // re-render to flip toggle icon
+  }
+  // Hydrate theme from localStorage on load (overrides HTML default if user has a preference)
+  (function _initTheme() {
+    try {
+      const saved = localStorage.getItem('theme');
+      if (saved === 'dark' || saved === 'light') {
+        document.documentElement.setAttribute('data-theme', saved);
+      }
+    } catch (_) {}
+  })();
+
+  // Map a log entry to a one-line human-readable event
+  function _fmtLogEntry(e) {
+    const ts = _fmtEtDateTime(e.ts);
+    const rid = e.regime ? ` ${e.regime.replace('smart-money-convergence','SMC').replace('ultra-fresh','Ultra').replace('activist-13d','Activist').replace('anomaly-edge','Anomaly').replace('mid-cap-only','Mid-cap')}` : '';
+    const a = e.action;
+    if (a === 'entry-cycle') {
+      const opened = e.opened || 0;
+      if (opened === 0) return null;  // skip empty entry cycles too
+      return `<strong>${ts}</strong> · Entry${rid}: opened ${opened}, skipped ${e.skipped || 0}`;
+    }
+    if (a === 'exit-cycle') return `<strong>${ts}</strong> · Exit${rid}: closed ${e.closed || 0}, ${e.stillOpen || 0} still holding`;
+    if (a === 'auto-halt') return `<strong>${ts}</strong> · ⛔ <span style="color:#b91c1c">AUTO-HALT${rid}</span>: ${e.reason || ''}`;
+    if (a && a.startsWith('manual')) return `<strong>${ts}</strong> · 👤 ${a.replace('manual-','')}${rid}`;
+    return `<strong>${ts}</strong> · ${a}${rid}`;
+  }
+
   function renderRegimeRunner() {
     const el = document.getElementById('regime-runner-body');
     if (!el) return;
@@ -5740,117 +5904,1287 @@ updateDataStatus(dataMode);
       el.innerHTML = `<div class="autopilot-error">Autopilot unreachable: ${escapeHtml(d.error)}</div>`;
       return;
     }
+
     const st = d.state || {};
-    const bk = d.book || {};
-    const positions = d.positions || [];
-    const halt = d.halt;
+    const agg = d.aggregate || { capital: 0, totalEquity: 0, totalReturnPct: 0, regimes: 0 };
+    const regimes = (d.regimes && d.regimes.length) ? d.regimes : (d.regimeId ? [{ regimeId: d.regimeId, regimeName: d.regimeName, book: d.book || {}, positions: d.positions || [], halt: d.halt }] : []);
+    const totalOpen = regimes.reduce((s, r) => s + ((r.book || {}).openPositions || 0), 0);
+    const totalClosed = regimes.reduce((s, r) => s + ((r.book || {}).closedTrades || 0), 0);
 
-    // What just happened in one line
-    let lastActionText;
-    if (st.lastEntryRun && (!st.lastExitRun || (st.lastEntryRun.ts || '') > (st.lastExitRun.ts || ''))) {
-      lastActionText = `Entry cycle ${_fmtEtDateTime(st.lastEntryRun.ts)} — opened <strong>${st.lastEntryRun.opened || 0}</strong>, skipped ${st.lastEntryRun.skipped || 0}.`;
-    } else if (st.lastExitRun) {
-      lastActionText = `Exit check ${_fmtEtDateTime(st.lastExitRun.ts)} — closed <strong>${st.lastExitRun.closed || 0}</strong>, ${st.lastExitRun.stillOpen || 0} still holding.`;
-    } else {
-      lastActionText = 'No cycles yet. First entry cycle at <strong>' + _fmtEtDateTime(st.nextEntryRun) + '</strong>.';
-    }
+    // ===== BLOCK 1: STATUS HEADER =====
+    const anyHalt = regimes.find(r => r.halt);
+    const aggRet = agg.totalReturnPct || 0;
+    const aggCls = aggRet >= 0 ? 'bull' : 'bear';
+    const statusLabel = anyHalt ? `${regimes.filter(r=>r.halt).length} HALTED` : (st.running ? 'RUNNING' : 'STOPPED');
+    const statusTone  = anyHalt ? 'halted' : (st.running ? 'running' : 'stopped');
+    const curTheme = document.documentElement.getAttribute('data-theme') || 'light';
+    const themeIcon = curTheme === 'dark' ? '☀' : '☾';
 
-    const statusLabel = halt ? 'HALTED' : (st.running ? 'RUNNING' : 'STOPPED');
-    const statusTone  = halt ? 'halted' : (st.running ? 'running' : 'stopped');
-    const totalRet = bk.totalReturnPct || 0;
-    const retCls   = totalRet >= 0 ? 'bull' : 'bear';
-    const equity   = bk.totalEquity || 0;
-    const deployed = bk.positionsValue || 0;
-    const cash     = bk.cash || 0;
-    const realized = bk.realizedPnl || 0;
-    const cumAlpha = bk.cumulativeAlphaPp || 0;
+    // ===== BLOCK 2: WHAT'S HAPPENED — timeline from runner log =====
+    const logEntries = ((_regimeRunnerLog && _regimeRunnerLog.entries) || [])
+      .map(_fmtLogEntry).filter(Boolean).slice(0, 6);
+    const timelineHtml = logEntries.length
+      ? `<ul class="ap-timeline">${logEntries.map(line => `<li>${line}</li>`).join('')}</ul>`
+      : `<div class="ap-timeline-empty">No cycles yet. First entry at <strong>${_fmtEtDateTime(st.nextEntryRun)}</strong>.</div>`;
 
-    const haltBanner = halt
+    // ===== BLOCK 3: RESULTS TABLE =====
+    const resultsRows = regimes.map(r => {
+      const b = r.book || {};
+      const ret = b.totalReturnPct || 0;
+      const cls = ret >= 0 ? 'bull' : 'bear';
+      const halted = !!r.halt;
+      const alpha = b.cumulativeAlphaPp || 0;
+      const aCls = alpha >= 0 ? 'bull' : 'bear';
+      // Validation badge — driven by walk-forward out-of-sample test + placebo control:
+      //   validated  → edge holds up out-of-sample (green ✓)
+      //   weak       → positive OOS but most edge didn't survive (amber ~)
+      //   untestable → too few trades to split for walk-forward (grey)
+      //   overfit    → edge VANISHED out-of-sample (red ✗) — demoted, no new positions
+      //   hypothesis → failed placebo + untestable (red ⚠) — demoted
+      const vstatus = r.validationStatus || (r.dataSupported ? 'validated' : 'heuristic');
+      const wf = r.walkForward || {};
+      const mode = r.tradingMode || 'live';
+      const wfTip = wf.outOfSampleAlpha != null
+        ? ` · walk-forward: in-sample ${wf.inSampleAlpha?.toFixed(1)}pp → out-of-sample ${wf.outOfSampleAlpha?.toFixed(1)}pp (retained ${wf.retentionPct != null ? wf.retentionPct + '%' : '?'})`
+        : '';
+      const VBADGE = {
+        validated:  ['ap-audit-badge--data', '✓ VALIDATED'],
+        weak:       ['ap-audit-badge--weak', '~ WEAK OOS'],
+        untestable: ['ap-audit-badge--heur', '◯ small-n'],
+        overfit:    ['ap-audit-badge--overfit', '✗ OVERFIT'],
+        hypothesis: ['ap-audit-badge--hypo', '⚠ HYPOTHESIS'],
+        heuristic:  ['ap-audit-badge--heur', '◯ heuristic'],
+        audited:    ['ap-audit-badge--data', '✓ AUDITED'],
+      };
+      const [vcls, vlabel] = VBADGE[vstatus] || VBADGE.heuristic;
+      const modeTag = mode === 'demoted' ? '<span class="ap-mode-tag ap-mode-tag--demoted" title="Demoted — no new positions, existing close normally">⏸ demoted</span>'
+                    : mode === 'probation' ? '<span class="ap-mode-tag ap-mode-tag--probation" title="On probation — trades at half conviction, watched closely">½ probation</span>'
+                    : '';
+      const auditBadge = `<span class="ap-audit-badge ${vcls}" title="${escapeHtml((r.validationNote || '') + wfTip)}">${vlabel}</span>${modeTag}`;
+      return `
+        <tr class="${halted ? 'ap-row--halted' : ''}">
+          <td class="ap-row-name"><strong>${escapeHtml((r.regimeName || r.regimeId).replace('Smart-money convergence','Smart-money').replace('Ultra-fresh signals','Ultra-fresh').replace('Activist 13D filing','Activist 13D').replace('Forensic anomaly only','Anomaly').replace('Mid-cap only convergence','Mid-cap only'))}</strong>${auditBadge}${halted ? '<span class="ap-row-halt">HALTED</span>' : ''}</td>
+          <td class="ap-row-num ${cls}">${ret >= 0 ? '+' : ''}${ret.toFixed(2)}%</td>
+          <td class="ap-row-num">${b.openPositions || 0}</td>
+          <td class="ap-row-num">${b.closedTrades || 0}</td>
+          <td class="ap-row-num ${b.winRate >= 50 ? 'bull' : (b.closedTrades > 0 ? 'bear' : '')}">${b.closedTrades > 0 ? (b.winRate || 0).toFixed(0) + '%' : '—'}</td>
+          <td class="ap-row-num ${aCls}">${b.closedTrades > 0 ? (alpha >= 0 ? '+' : '') + alpha.toFixed(1) + 'pp' : '—'}</td>
+          <td class="ap-row-num ap-row-expected">${(() => {
+            const ea = r.expectedAlpha;
+            if (!ea || ea.ciHalfWidth == null) return '<span class="ap-exp-na">—</span>';
+            const pp = ea.probPositive != null ? ea.probPositive : null;
+            // Color by how credible: P(α>0) >= 0.95 strong, >= 0.85 ok, else uncertain
+            const credCls = pp == null ? '' : (pp >= 0.95 ? 'ap-exp--strong' : pp >= 0.85 ? 'ap-exp--ok' : 'ap-exp--weak');
+            const sign = ea.shrunkMean >= 0 ? '+' : '';
+            return `<span class="ap-exp ${credCls}" title="Bayesian posterior on backtest alpha (shrunk toward 0 for small n). 90% CI [${ea.ci90Lo}, ${ea.ci90Hi}]. P(true α>0)=${pp != null ? (pp*100).toFixed(0)+'%' : '?'}. Raw mean ${ea.rawMean}pp on n=${ea.n}.">${sign}${ea.shrunkMean.toFixed(1)} <span class="ap-exp-ci">± ${ea.ciHalfWidth.toFixed(1)}</span>${pp != null ? `<span class="ap-exp-prob">${(pp*100).toFixed(0)}%</span>` : ''}</span>`;
+          })()}</td>
+        </tr>
+      `;
+    }).join('');
+
+    // ===== PERFORMANCE BLOCK — alpha vs SPY hero + dual curve + signal attribution + strategy sparklines =====
+    window._apPerfCurve = null;  // populated below for hover
+    const perfHtml = (() => {
+      const allTrades = (_regimeRunnerTrades && _regimeRunnerTrades.trades) || [];
+      // Signal filter: if set, only count trades that include this signal in sources[].
+      // Special case: 'chicanery' matches any sub-tag starting with 'chicanery:' (power_triangle, spousal_conflict, …).
+      const sigFilter = _apSignalFilter;
+      const matchesSig = (t) => {
+        const srcs = t.sources || [];
+        if (sigFilter === 'chicanery') return srcs.some(s => (s || '').toLowerCase().startsWith('chicanery:'));
+        return srcs.includes(sigFilter);
+      };
+      const trades = sigFilter ? allTrades.filter(matchesSig) : allTrades;
+      const closed = trades.filter(t => t.kind === 'closed' && t.exitDate);
+      const startCapital = (agg.capital || 50000);
+      // When a filter is active, derive "currentEquity" from the filtered trades only
+      const filteredPnl = trades.reduce((s, t) => s + (t.pnl || 0), 0);
+      const currentEquity = sigFilter ? (startCapital + filteredPnl) : (agg.totalEquity || startCapital);
+      const portRet = startCapital ? (currentEquity - startCapital) / startCapital * 100 : 0;
+
+      // === Build equity curve points per exit date ===
+      const byDate = {};
+      closed.forEach(t => {
+        const k = t.exitDate;
+        byDate[k] = (byDate[k] || 0) + (t.pnl || 0);
+      });
+      const dates = Object.keys(byDate).sort();
+      const portPoints = [{ date: dates[0] || '', value: startCapital }];
+      let running = startCapital;
+      dates.forEach(d => { running += byDate[d]; portPoints.push({ date: d, value: running }); });
+      if (portPoints.length < 2) portPoints.push({ date: '', value: currentEquity });
+
+      // === Build SPY-equivalent curve on the same dates ===
+      const spyHist = (_regimeRunnerSpy && _regimeRunnerSpy.history) || [];
+      const spyByDate = {};
+      spyHist.forEach(b => { spyByDate[b.date] = b.close; });
+      const spyStartClose = spyHist.length ? spyHist[0].close : null;
+      const spyLastClose  = spyHist.length ? spyHist[spyHist.length - 1].close : null;
+      const spyRet = (spyStartClose && spyLastClose) ? ((spyLastClose - spyStartClose) / spyStartClose * 100) : 0;
+      const alphaPp = portRet - spyRet;
+
+      // SPY points lined up to portPoints' dates (fallback to nearest)
+      const spyPoints = portPoints.map((p, i) => {
+        if (i === 0) return { date: p.date, value: startCapital };
+        let close = spyByDate[p.date];
+        if (!close && spyHist.length) {
+          // nearest <= date, else first
+          const earlier = spyHist.filter(b => b.date <= p.date).pop();
+          close = earlier ? earlier.close : spyHist[0].close;
+        }
+        if (!close || !spyStartClose) return { date: p.date, value: startCapital };
+        return { date: p.date, value: startCapital * (close / spyStartClose) };
+      });
+
+      // === SVG dual curve ===
+      const W = 360, H = 130, PAD_X = 8, PAD_T = 8, PAD_B = 8;
+      const allYs = [...portPoints.map(p => p.value), ...spyPoints.map(p => p.value), startCapital];
+      const yMin = Math.min(...allYs);
+      const yMax = Math.max(...allYs);
+      const yRange = (yMax - yMin) || 1;
+      const n = portPoints.length;
+      const xStep = (W - PAD_X * 2) / Math.max(1, n - 1);
+      const mkPath = (pts) => pts.map((p, i) => {
+        const x = PAD_X + i * xStep;
+        const y = (H - PAD_B) - ((p.value - yMin) / yRange) * (H - PAD_T - PAD_B);
+        return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(' ');
+      const portPath = mkPath(portPoints);
+      const spyPath  = mkPath(spyPoints);
+      const lastX = PAD_X + (n - 1) * xStep;
+      const lastPortY = (H - PAD_B) - ((portPoints[n-1].value - yMin) / yRange) * (H - PAD_T - PAD_B);
+      const lastSpyY  = (H - PAD_B) - ((spyPoints[n-1].value  - yMin) / yRange) * (H - PAD_T - PAD_B);
+      const baselineY = (H - PAD_B) - ((startCapital - yMin) / yRange) * (H - PAD_T - PAD_B);
+
+      // Stash curve data for the hover tooltip handler
+      window._apPerfCurve = {
+        W, H, PAD_X, PAD_T, PAD_B, xStep, yMin, yRange, n, startCapital,
+        portPoints, spyPoints,
+      };
+
+      // === Drawdown band: shade region beneath running-peak === (Tufte + Quant requested)
+      let maxDD = 0;
+      let peak = portPoints[0].value;
+      const peakY = portPoints.map((p) => {
+        peak = Math.max(peak, p.value);
+        const dd = ((p.value - peak) / peak) * 100;
+        if (dd < maxDD) maxDD = dd;
+        return peak;
+      });
+      const drawdownBand = (() => {
+        if (portPoints.length < 2 || maxDD >= -0.01) return '';
+        // Build a polygon: top = peak line, bottom = port line — gives the underwater area.
+        const fwd = portPoints.map((p, i) => {
+          const x = PAD_X + i * xStep;
+          const y = (H - PAD_B) - ((peakY[i] - yMin) / yRange) * (H - PAD_T - PAD_B);
+          return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+        }).join(' ');
+        const bwd = portPoints.slice().reverse().map((p, k) => {
+          const i = portPoints.length - 1 - k;
+          const x = PAD_X + i * xStep;
+          const y = (H - PAD_B) - ((p.value - yMin) / yRange) * (H - PAD_T - PAD_B);
+          return `L${x.toFixed(1)},${y.toFixed(1)}`;
+        }).join(' ');
+        return `<path d="${fwd} ${bwd} Z" fill="rgba(220,38,38,0.10)" stroke="none" />`;
+      })();
+
+      // Alpha-shaded region between port and spy (only where port > spy = positive alpha)
+      const alphaShade = (() => {
+        // Build a polygon: top = max(port, spy), bottom = min(port, spy), color by which is on top.
+        // Simpler: render two filled regions, one for outperformance (green), one for underperformance (red).
+        const segs = portPoints.map((p, i) => {
+          const x = PAD_X + i * xStep;
+          const py = (H - PAD_B) - ((p.value - yMin) / yRange) * (H - PAD_T - PAD_B);
+          const sy = (H - PAD_B) - ((spyPoints[i].value - yMin) / yRange) * (H - PAD_T - PAD_B);
+          return { x, py, sy };
+        });
+        // Path going forward along port, then back along spy reversed
+        const fwd = segs.map((s, i) => `${i === 0 ? 'M' : 'L'}${s.x.toFixed(1)},${s.py.toFixed(1)}`).join(' ');
+        const bwd = segs.slice().reverse().map(s => `L${s.x.toFixed(1)},${s.sy.toFixed(1)}`).join(' ');
+        const isPositive = alphaPp >= 0;
+        const fillColor = isPositive ? 'rgba(34,197,94,0.14)' : 'rgba(220,38,38,0.12)';
+        return `<path d="${fwd} ${bwd} Z" fill="${fillColor}" />`;
+      })();
+
+      const isAlphaUp = alphaPp >= 0;
+      const portColor = portRet >= 0 ? '#16a34a' : '#dc2626';
+      const spyColor  = 'rgba(99,102,241,0.55)';
+
+      // === Stat tiles ===
+      const bestT  = closed.reduce((a, b) => (b.pnl || 0) > (a.pnl || -Infinity) ? b : a, { pnl: -Infinity });
+      const worstT = closed.reduce((a, b) => (b.pnl || 0) < (a.pnl || Infinity) ? b : a, { pnl: Infinity });
+      const wins = closed.filter(t => (t.pnl || 0) > 0).length;
+      const winRate = closed.length ? Math.round((wins / closed.length) * 100) : 0;
+      const bestStr  = bestT.pnl  > -Infinity ? `${escapeHtml(bestT.ticker  || '')} ${bestT.returnPct  >= 0 ? '+' : ''}${(bestT.returnPct  || 0).toFixed(1)}%` : '—';
+      const worstStr = worstT.pnl <  Infinity ? `${escapeHtml(worstT.ticker || '')} ${(worstT.returnPct || 0).toFixed(1)}%` : '—';
+
+      // === Signal P&L attribution ===
+      const signalPnl = {};
+      closed.forEach(t => {
+        (t.sources || []).forEach(s => { signalPnl[s] = (signalPnl[s] || 0) + (t.pnl || 0); });
+      });
+      const sigRows = Object.entries(signalPnl)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 6);
+      const sigMax = Math.max(1, ...sigRows.map(r => Math.abs(r[1])));
+      const sigLabel = (s) => ({
+        insider: 'Insider buys',
+        congress: 'Congress trades',
+        institutional: '13F flows',
+        political: 'Political bets',
+        edgar: 'EDGAR filings',
+        activist: 'Activist 13D',
+        short_interest: 'Short squeezes',
+        uoa: 'Unusual options',
+        supply_chain: 'Supply chain',
+        social_velocity: 'Social velocity',
+        prediction: 'Prediction model',
+      }[s] || s);
+      const sigHtml = sigRows.map(([s, pnl]) => {
+        const pct = (Math.abs(pnl) / sigMax) * 100;
+        const cls = pnl >= 0 ? 'pos' : 'neg';
+        const valCls = pnl >= 0 ? 'bull' : 'bear';
+        return `
+          <div class="ap-perf-sig-row">
+            <div class="ap-perf-sig-name">${escapeHtml(sigLabel(s))}</div>
+            <div class="ap-perf-sig-track"><div class="ap-perf-sig-fill ap-perf-sig-fill--${cls}" style="width:${pct.toFixed(1)}%"></div></div>
+            <div class="ap-perf-sig-val ${valCls}">${pnl >= 0 ? '+' : '−'}$${Math.abs(pnl).toFixed(0)}</div>
+          </div>`;
+      }).join('');
+
+      // === Per-strategy mini sparklines ===
+      const strategyData = regimes.map(r => {
+        const stratClosed = closed.filter(t => t.regimeId === r.regimeId);
+        const stratByDate = {};
+        stratClosed.forEach(t => { stratByDate[t.exitDate] = (stratByDate[t.exitDate] || 0) + (t.pnl || 0); });
+        const sDates = Object.keys(stratByDate).sort();
+        const startEq = 10000;  // each regime has $10K isolated book
+        const pts = [{ date: sDates[0] || '', value: startEq }];
+        let rr = startEq;
+        sDates.forEach(d => { rr += stratByDate[d]; pts.push({ date: d, value: rr }); });
+        if (pts.length < 2) pts.push({ date: '', value: ((r.book || {}).totalEquity || startEq) });
+        return {
+          id: r.regimeId,
+          name: (r.regimeName || r.regimeId).replace('Smart-money convergence','Smart-money').replace('Ultra-fresh signals','Ultra-fresh').replace('Activist 13D filing','Activist 13D').replace('Forensic anomaly only','Anomaly').replace('Mid-cap only convergence','Mid-cap'),
+          ret: ((r.book || {}).totalReturnPct || 0),
+          closedN: ((r.book || {}).closedTrades || 0),
+          openN:   ((r.book || {}).openPositions || (r.positions || []).length || 0),
+          points: pts,
+        };
+      }).sort((a, b) => b.ret - a.ret);
+
+      const sparkW = 80, sparkH = 28;
+      const stratCards = strategyData.map(s => {
+        const ys = s.points.map(p => p.value);
+        const mn = Math.min(...ys);
+        const mx = Math.max(...ys);
+        const rng = (mx - mn) || 1;
+        const xs = (s.points.length - 1) || 1;
+        const path = s.points.map((p, i) => {
+          const x = (i / xs) * sparkW;
+          const y = sparkH - ((p.value - mn) / rng) * sparkH;
+          return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+        }).join(' ');
+        const cls = s.ret >= 0 ? 'bull' : 'bear';
+        const stroke = s.ret >= 0 ? '#16a34a' : '#dc2626';
+        return `
+          <div class="ap-perf-strat-card">
+            <div class="ap-perf-strat-name">${escapeHtml(s.name)}</div>
+            <svg viewBox="0 0 ${sparkW} ${sparkH}" class="ap-perf-spark" preserveAspectRatio="none">
+              <path d="${path}" fill="none" stroke="${stroke}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <div class="ap-perf-strat-ret ${cls}">${s.ret >= 0 ? '+' : ''}${s.ret.toFixed(2)}%</div>
+            <div class="ap-perf-strat-n">${s.closedN} closed · ${s.openN} open</div>
+          </div>`;
+      }).join('');
+
+      // === Hero ===
+      const alphaCls = isAlphaUp ? 'bull' : 'bear';
+      const alphaArrow = isAlphaUp ? '▲' : '▼';
+
+      // === Alpha XP meter tiers ===
+      const TIERS = [
+        { v: -3,  label: 'LOSING',      key: 'lose' },
+        { v:  0,  label: 'FLAT',        key: 'flat' },
+        { v:  1,  label: 'BEATING',     key: 'beat' },
+        { v:  3,  label: 'STRONG',      key: 'strong' },
+        { v:  5,  label: 'EXCEPTIONAL', key: 'excep' },
+        { v: 10,  label: 'LEGENDARY',   key: 'legend' },
+      ];
+      const meterMin = -3, meterMax = 10;
+      const puckPct = Math.max(0, Math.min(100, ((alphaPp - meterMin) / (meterMax - meterMin)) * 100));
+      const fillPct = Math.max(0, Math.min(100, ((Math.max(0, alphaPp) - meterMin) / (meterMax - meterMin)) * 100));
+      const zeroPct = ((0 - meterMin) / (meterMax - meterMin)) * 100;
+      const currentTier = [...TIERS].reverse().find(t => alphaPp >= t.v) || TIERS[0];
+      const nextTier    = TIERS.find(t => t.v > alphaPp);
+      // Tick marks + numeric labels (no tier names on the bar — those go in zone labels below)
+      const tickHtml = TIERS.map(t => {
+        const pct = ((t.v - meterMin) / (meterMax - meterMin)) * 100;
+        const reached = alphaPp >= t.v;
+        return `<div class="ap-alphameter-tick ${reached ? 'ap-alphameter-tick--reached' : ''}" style="left:${pct.toFixed(2)}%">
+          <div class="ap-alphameter-tick-mark"></div>
+          <div class="ap-alphameter-tick-label">${t.v >= 0 ? '+' : ''}${t.v}</div>
+        </div>`;
+      }).join('');
+      // (Zone tier labels removed — they collided at narrow widths. Tier identity is now conveyed by
+      //  the bar's colored gradient zones + the tier badge above + the "next tier" progress line below.)
+
+      const filterChipHtml = sigFilter
+        ? `<div class="ap-sigfilter-chip"><span class="ap-sigfilter-label">FILTERED</span><strong>${escapeHtml(sigFilter.replace('_',' '))}</strong> only<button type="button" class="ap-sigfilter-x" id="rr-sigfilter-clear" title="Clear filter">×</button></div>`
+        : '';
+
+      return `
+        <div class="ap-block ap-block--perf">
+          ${filterChipHtml}
+          <div class="ap-perf-hero ap-perf-hero--meter">
+            <div class="ap-perf-hero-top">
+              <div class="ap-perf-hero-main">
+                <div class="ap-perf-hero-label">Alpha vs SPY · <span class="ap-tier-badge ap-tier-badge--${currentTier.key}">${currentTier.label}</span></div>
+                <div class="ap-perf-hero-num ${alphaCls}" id="rr-alpha-num" data-value="${alphaPp.toFixed(4)}">${alphaArrow} ${alphaPp >= 0 ? '+' : ''}${alphaPp.toFixed(2)} pp</div>
+              </div>
+              <div class="ap-perf-hero-side">
+                <div class="ap-perf-hero-line"><span class="ap-perf-hero-dot ap-perf-hero-dot--port"></span>You <strong class="${portRet >= 0 ? 'bull' : 'bear'}">${portRet >= 0 ? '+' : ''}${portRet.toFixed(2)}%</strong></div>
+                <div class="ap-perf-hero-line"><span class="ap-perf-hero-dot ap-perf-hero-dot--spy"></span>SPY <strong class="${spyRet >= 0 ? 'bull' : 'bear'}">${spyRet >= 0 ? '+' : ''}${spyRet.toFixed(2)}%</strong></div>
+              </div>
+            </div>
+            <div class="ap-alphameter">
+              <div class="ap-alphameter-track">
+                <div class="ap-alphameter-zone ap-alphameter-zone--neg" style="width:${zeroPct.toFixed(2)}%"></div>
+                <div class="ap-alphameter-zone ap-alphameter-zone--pos" style="left:${zeroPct.toFixed(2)}%; width:${(100-zeroPct).toFixed(2)}%"></div>
+                <div class="ap-alphameter-fill" style="left:${zeroPct.toFixed(2)}%; width:${Math.abs(fillPct - zeroPct).toFixed(2)}%; ${alphaPp < 0 ? 'transform: translateX(-100%);' : ''}"></div>
+                ${tickHtml}
+                <div class="ap-alphameter-puck ${alphaCls}" style="left:${puckPct.toFixed(2)}%" title="${alphaPp.toFixed(2)} pp alpha">
+                  <div class="ap-alphameter-puck-bubble">${alphaPp >= 0 ? '+' : ''}${alphaPp.toFixed(2)} pp</div>
+                </div>
+              </div>
+              <div class="ap-alphameter-progress">
+                ${nextTier
+                  ? `Next tier <strong>${nextTier.label}</strong> at ${nextTier.v >= 0 ? '+' : ''}${nextTier.v} pp · <span class="${(nextTier.v - alphaPp) <= 1 ? 'bull' : ''}">${(nextTier.v - alphaPp).toFixed(2)} pp to go</span>`
+                  : `<strong>Maxed out</strong> — you've cleared the chart.`}
+              </div>
+            </div>
+          </div>
+          <div class="ap-perf-curve">
+            <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="ap-perf-svg" id="rr-perf-svg" aria-label="Portfolio vs SPY">
+              <defs>
+                <linearGradient id="ap-port-grad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="${portColor}" stop-opacity="0.95"/>
+                  <stop offset="100%" stop-color="${portColor}" stop-opacity="0.45"/>
+                </linearGradient>
+              </defs>
+              <line x1="${PAD_X}" y1="${baselineY.toFixed(1)}" x2="${W - PAD_X}" y2="${baselineY.toFixed(1)}" stroke="rgba(99,102,241,0.18)" stroke-dasharray="3,3" stroke-width="1" />
+              ${drawdownBand}
+              ${alphaShade}
+              <path d="${spyPath}"  fill="none" stroke="${spyColor}"  stroke-width="1.5" stroke-dasharray="4,3" stroke-linecap="round" />
+              <path d="${portPath}" fill="none" stroke="url(#ap-port-grad)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+              <circle cx="${lastX.toFixed(1)}" cy="${lastSpyY.toFixed(1)}"  r="2.5" fill="${spyColor}" class="ap-perf-pulse-dot ap-perf-pulse-dot--spy" />
+              <circle cx="${lastX.toFixed(1)}" cy="${lastPortY.toFixed(1)}" r="3.6" fill="${portColor}" class="ap-perf-pulse-dot" />
+              <line class="ap-perf-cursor" id="rr-perf-cursor" x1="0" y1="${PAD_T}" x2="0" y2="${H - PAD_B}" stroke="rgba(99,102,241,0.5)" stroke-width="1" stroke-dasharray="2,2" style="opacity:0" />
+              <circle class="ap-perf-cursor-port" id="rr-perf-cursor-port" cx="0" cy="0" r="4" fill="${portColor}" style="opacity:0; pointer-events:none" />
+              <circle class="ap-perf-cursor-spy"  id="rr-perf-cursor-spy"  cx="0" cy="0" r="3" fill="${spyColor}"  style="opacity:0; pointer-events:none" />
+            </svg>
+            <div class="ap-perf-tooltip" id="rr-perf-tooltip" style="opacity:0">
+              <div class="ap-perf-tip-date"></div>
+              <div class="ap-perf-tip-row"><span class="ap-perf-tip-dot ap-perf-tip-dot--port"></span><span class="ap-perf-tip-k">You</span><span class="ap-perf-tip-v ap-perf-tip-v--port"></span></div>
+              <div class="ap-perf-tip-row"><span class="ap-perf-tip-dot ap-perf-tip-dot--spy"></span><span class="ap-perf-tip-k">SPY</span><span class="ap-perf-tip-v ap-perf-tip-v--spy"></span></div>
+              <div class="ap-perf-tip-row ap-perf-tip-alpha"><span class="ap-perf-tip-k">α</span><span class="ap-perf-tip-v ap-perf-tip-v--alpha"></span></div>
+            </div>
+            <div class="ap-perf-curve-cap">
+              <span>$${startCapital.toLocaleString()}</span>
+              <span>${dates.length ? dates[0] : '—'} → today</span>
+              <span class="${portRet >= 0 ? 'bull' : 'bear'}">$${currentEquity.toLocaleString(undefined,{maximumFractionDigits:0})}</span>
+            </div>
+          </div>
+          <div class="ap-perf-stats ap-perf-stats--4">
+            <div class="ap-perf-stat">
+              <div class="ap-perf-stat-label">Best</div>
+              <div class="ap-perf-stat-val bull">${bestStr}</div>
+            </div>
+            <div class="ap-perf-stat">
+              <div class="ap-perf-stat-label">Worst</div>
+              <div class="ap-perf-stat-val bear">${worstStr}</div>
+            </div>
+            <div class="ap-perf-stat">
+              <div class="ap-perf-stat-label">Win rate</div>
+              <div class="ap-perf-stat-val ${winRate >= 50 ? 'bull' : 'bear'}">${closed.length ? winRate + '%' : '—'}</div>
+            </div>
+            <div class="ap-perf-stat" title="Worst peak-to-trough drop in equity">
+              <div class="ap-perf-stat-label">Max DD</div>
+              <div class="ap-perf-stat-val ${maxDD <= -2 ? 'bear' : ''}">${maxDD < 0 ? maxDD.toFixed(2) + '%' : '0.00%'}</div>
+            </div>
+          </div>
+          <div class="ap-perf-section-h">Why it's working <span class="ap-perf-section-sub">(realized P&amp;L per signal)</span></div>
+          <div class="ap-perf-sigs">${sigHtml || '<div class="ap-perf-bars-empty">Realized P&amp;L appears once positions close. Open positions show in the ticker tape above.</div>'}</div>
+          <div class="ap-perf-section-h">By strategy</div>
+          <div class="ap-perf-strats">${stratCards || '<div class="ap-perf-bars-empty">No strategies live yet.</div>'}</div>
+        </div>
+      `;
+    })();
+
+    // Position toggle text
+    const showPosLabel = _showAutopilotPositions ? `Hide positions (${totalOpen})` : `Show positions (${totalOpen})`;
+
+    // ===== HALT BANNER =====
+    const haltBanner = anyHalt
       ? `<div class="ap-halt-banner">
           <div class="ap-halt-icon">⛔</div>
           <div class="ap-halt-body">
-            <div class="ap-halt-title">AUTOPILOT HALTED · ${escapeHtml((halt.trigger || 'manual').toUpperCase())}</div>
-            <div class="ap-halt-reason">${escapeHtml(halt.reason || '')}</div>
-            <div class="ap-halt-meta">Halted ${_fmtEtDateTime(halt.haltedAt)}</div>
+            <div class="ap-halt-title">${escapeHtml(anyHalt.regimeId)} HALTED</div>
+            <div class="ap-halt-reason">${escapeHtml(anyHalt.halt.reason || '')}</div>
           </div>
-          <button type="button" class="ap-btn ap-btn--resume" id="rr-resume">Resume autopilot</button>
+          <button type="button" class="ap-btn ap-btn--resume" id="rr-resume-all">Resume all</button>
         </div>`
       : '';
 
-    const positionsHtml = positions.length
-      ? `<div class="ap-positions-grid">${positions.map(p => {
-          const now = p.currentPrice || p.entryPrice || 0;
-          const entry = p.entryPrice || 0;
-          const pnlPct = entry ? ((now - entry) / entry) * 100 : 0;
-          const pnlCls = pnlPct >= 0 ? 'bull' : 'bear';
-          const stopDist = entry ? ((p.stopLoss - entry) / entry) * 100 : 0;
-          const tgtDist  = entry ? ((p.takeProfit - entry) / entry) * 100 : 0;
-          return `
-            <div class="ap-pos" data-ticker="${escapeHtml(p.ticker || '')}">
-              <div class="ap-pos-head">
-                <span class="ap-pos-ticker">${escapeHtml(p.ticker || '')}</span>
-                <span class="ap-pos-pnl ${pnlCls}">${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%</span>
-              </div>
-              <div class="ap-pos-prices"><span class="ap-pos-label">entry</span> $${entry.toFixed(2)} <span class="ap-pos-arrow">→</span> <strong>$${now.toFixed(2)}</strong></div>
-              <div class="ap-pos-bands">
-                <span class="ap-pos-band bear">stop ${stopDist.toFixed(0)}%</span>
-                <span class="ap-pos-band bull">target +${tgtDist.toFixed(0)}%</span>
-              </div>
-            </div>`;
-        }).join('')}</div>`
-      : `<div class="ap-empty">No open positions yet. Next entry cycle at <strong>${_fmtEtDateTime(st.nextEntryRun)}</strong>.</div>`;
+    // ===== ALL POSITIONS (hidden by default, toggled by user) =====
+    const allPositions = [];
+    regimes.forEach(r => (r.positions || []).forEach(p => allPositions.push({ ...p, _regime: r.regimeId })));
+    const positionsBlock = _showAutopilotPositions && allPositions.length
+      ? `<div class="ap-positions-wrap">
+          <div class="ap-positions-grid">${allPositions.map(p => {
+            const now = p.currentPrice || p.entryPrice || 0;
+            const entry = p.entryPrice || 0;
+            const isStale = (entry > 0 && Math.abs(now - entry) < 0.001);
+            const pnlPct = entry ? ((now - entry) / entry) * 100 : 0;
+            const pnlCls = pnlPct >= 0 ? 'bull' : 'bear';
+            const regTag = (p._regime || '').replace('smart-money-convergence','SMC').replace('ultra-fresh','UF').replace('activist-13d','13D').replace('anomaly-edge','AE').replace('mid-cap-only','Mid');
+            return `
+              <div class="ap-pos" data-ticker="${escapeHtml(p.ticker || '')}">
+                <div class="ap-pos-head">
+                  <span class="ap-pos-ticker">${escapeHtml(p.ticker || '')}</span>
+                  ${isStale ? '<span class="ap-pos-stale" title="Price hasn\'t refreshed since entry">stale</span>' : `<span class="ap-pos-pnl ${pnlCls}">${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%</span>`}
+                </div>
+                <div class="ap-pos-prices"><span class="ap-pos-label">$${entry.toFixed(2)}</span> → <strong>$${now.toFixed(2)}</strong></div>
+                <div class="ap-pos-bands">
+                  <span class="ap-pos-regime">${escapeHtml(regTag)}</span>
+                </div>
+              </div>`;
+          }).join('')}</div>
+        </div>`
+      : '';
 
     el.innerHTML = `
       ${haltBanner}
-      <div class="ap-top">
-        <div class="ap-status">
+
+      <!-- BLOCK 1: STATUS HEADER -->
+      <div class="ap-block ap-block--status">
+        <div class="ap-status-left">
           <span class="ap-status-pill ap-status-pill--${statusTone}"><span class="ap-status-dot"></span>${statusLabel}</span>
-          <div class="ap-status-meta">Autopilot · <strong>${escapeHtml(d.regimeId || '—')}</strong> regime · isolated $${(bk.capital || 0).toLocaleString()} paper book</div>
+          <span class="ap-eqbars" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></span>
+          <span class="ap-countdown" id="rr-countdown" data-target="${st.nextEntryRun || ''}" data-exit-target="${st.nextExitRun || ''}">
+            <span class="ap-countdown-label">NEXT SCAN</span>
+            <span class="ap-countdown-time">—:—</span>
+          </span>
+          ${(() => {
+            const allClosed = ((_regimeRunnerTrades && _regimeRunnerTrades.trades) || [])
+              .filter(t => t.kind === 'closed' && t.exitDate)
+              .sort((a, b) => (b.exitDate + (b.ticker||'')).localeCompare(a.exitDate + (a.ticker||'')));
+            if (!allClosed.length) return '';
+            let n = 0;
+            const winning = (allClosed[0].pnl || 0) > 0;
+            for (const t of allClosed) {
+              const w = (t.pnl || 0) > 0;
+              if (w === winning) n++; else break;
+            }
+            if (n < 2) return '';
+            const ico = winning ? (n >= 10 ? '🔥🔥' : '🔥') : '❄️';
+            const sign = winning ? 'W' : 'L';
+            const cls = winning ? 'win' : 'lose';
+            const intense = n >= 10 ? 'ap-streak--intense' : (n >= 5 ? 'ap-streak--mid' : '');
+            return `<span class="ap-streak ap-streak--${cls} ${intense}" title="${n} ${winning?'wins':'losses'} in a row"><span class="ap-streak-ico">${ico}</span><span class="ap-streak-txt">${sign}${n}</span></span>`;
+          })()}
+          <div class="ap-status-meta"><strong>${regimes.length}</strong> strategies · <strong>${totalOpen}</strong> open · <strong>${totalClosed}</strong> closed</div>
         </div>
-        <div class="ap-headline">
-          <div class="ap-headline-num ${retCls}">${totalRet >= 0 ? '+' : ''}${totalRet.toFixed(2)}%</div>
-          <div class="ap-headline-sub">$${equity.toLocaleString(undefined, {maximumFractionDigits:2})} equity</div>
-        </div>
-        <div class="ap-controls">
-          <button type="button" class="ap-btn ap-btn--ghost" id="rr-trigger-entry" title="Force an entry cycle now">Run entry</button>
-          <button type="button" class="ap-btn ap-btn--ghost" id="rr-trigger-exit" title="Force an exit cycle now">Run exit</button>
+        <div class="ap-status-right">
+          <div class="ap-headline-num ${aggCls}" id="rr-headline-num" data-value="${aggRet.toFixed(4)}">${aggRet >= 0 ? '+' : ''}${aggRet.toFixed(2)}%</div>
+          <div class="ap-headline-sub">$${(agg.totalEquity || 0).toLocaleString(undefined, {maximumFractionDigits:0})} on $${(agg.capital || 0).toLocaleString()}</div>
         </div>
       </div>
 
-      <div class="ap-activity">
-        <div class="ap-activity-row"><span class="ap-activity-label">Just now:</span><span class="ap-activity-text">${lastActionText}</span></div>
-        <div class="ap-activity-row"><span class="ap-activity-label">Next:</span><span class="ap-activity-text">Entry <strong>${_fmtEtDateTime(st.nextEntryRun)}</strong> · exit check <strong>${_fmtEtDateTime(st.nextExitRun)}</strong></span></div>
+
+      <!-- LIVE TICKER TAPE — scrolling open positions, CNBC-style -->
+      ${(() => {
+        const tapeItems = [];
+        regimes.forEach(r => (r.positions || []).forEach(p => {
+          const now = p.currentPrice || p.entryPrice || 0;
+          const entry = p.entryPrice || 0;
+          const pnl = entry ? ((now - entry) / entry * 100) : 0;
+          const isStale = (entry > 0 && Math.abs(now - entry) < 0.001);
+          tapeItems.push({ ticker: p.ticker || '', now, pnl, isStale });
+        }));
+        if (!tapeItems.length) return '';
+        const tapeRow = tapeItems.map(t => {
+          const cls = t.isStale ? 'stale' : (t.pnl >= 0 ? 'up' : 'down');
+          const arrow = t.isStale ? '·' : (t.pnl >= 0 ? '▲' : '▼');
+          const sign = t.pnl >= 0 ? '+' : '';
+          return `<span class="ap-tape-item ap-tape-item--${cls}"><strong>${escapeHtml(t.ticker)}</strong> <span class="ap-tape-px">$${t.now.toFixed(2)}</span> <span class="ap-tape-arr">${arrow}</span> <span class="ap-tape-pct">${t.isStale ? 'stale' : sign + t.pnl.toFixed(2) + '%'}</span></span>`;
+        }).join('<span class="ap-tape-sep">·</span>');
+        // Double the content for seamless infinite scroll
+        return `<div class="ap-ticker-tape"><div class="ap-ticker-track">${tapeRow}<span class="ap-tape-sep">·</span>${tapeRow}</div></div>`;
+      })()}
+
+      <!-- THE SNIPER — centerpiece status: what the sniper is doing right now -->
+      ${(() => {
+        const sn = _regimeSniper;
+        const sniperRegime = (regimes || []).find(r => r.regimeId === 'sniper');
+        if (!sniperRegime && !sn) return '';
+        const book = (sniperRegime && sniperRegime.book) || {};
+        const openN = book.openPositions || (sniperRegime && (sniperRegime.positions || []).length) || 0;
+        const detN = (sn && sn.detectionCount) || 0;
+        const audit = (sn && sn.audit) || {};
+        // State: armed (holding cash, scanning) vs engaged (positions on)
+        const engaged = openN > 0;
+        const stateLabel = engaged ? `ENGAGED · ${openN} position${openN===1?'':'s'}` : 'ARMED · holding cash';
+        const stateCls = engaged ? 'ap-sniper-state--engaged' : 'ap-sniper-state--armed';
+        // Audit chip
+        let auditChip;
+        if (audit.status === 'tested') {
+          const v = audit.verdict;
+          const acls = v === 'validated' ? 'ap-sniper-audit--ok' : v === 'marginal' ? 'ap-sniper-audit--mid' : 'ap-sniper-audit--no';
+          auditChip = `<span class="ap-sniper-audit ${acls}" title="Standing placebo test: detector timing vs random on the same names. ${escapeHtml(audit.note||'')}">${v === 'validated' ? '✓ edge confirmed' : v === 'marginal' ? '~ marginal' : '✗ not yet proven'} (n=${audit.maturedDetections})</span>`;
+        } else if (audit.status === 'pending') {
+          auditChip = `<span class="ap-sniper-audit ap-sniper-audit--pending" title="${escapeHtml(audit.note||'')}">⏳ audit maturing (${audit.maturedDetections}/${audit.totalDetections})</span>`;
+        } else {
+          auditChip = `<span class="ap-sniper-audit ap-sniper-audit--pending">⏳ audit standing by</span>`;
+        }
+        const recent = (sn && sn.recentDetections) || [];
+        const recentHtml = recent.length
+          ? recent.slice(0,5).map(d => `<span class="ap-sniper-det"><strong>${escapeHtml(d.ticker||'')}</strong> ${escapeHtml((d.pattern||'').replace('_',' '))} <span class="ap-sniper-det-sc">${(d.score||0).toFixed(1)}</span></span>`).join('')
+          : '<span class="ap-sniper-empty">No qualifying setups in the last 30 days — insiders are net sellers. The sniper waits.</span>';
+        return `
+          <div class="ap-block ap-block--sniper">
+            <div class="ap-sniper-head">
+              <div class="ap-sniper-title">🎯 THE SNIPER <span class="ap-sniper-sub">conviction concentration · let winners run</span></div>
+              <span class="ap-sniper-state ${stateCls}">${stateLabel}</span>
+            </div>
+            <div class="ap-sniper-body">
+              <div class="ap-sniper-meta">
+                <span title="Form 4 universe scanned for insider clusters">scanning <strong>40</strong> names</span>
+                <span class="ap-sniper-dot">·</span>
+                <span title="Lifetime sniper-pattern detections logged">${detN} detection${detN===1?'':'s'} logged</span>
+                <span class="ap-sniper-dot">·</span>
+                ${auditChip}
+              </div>
+              <div class="ap-sniper-dets">${recentHtml}</div>
+            </div>
+          </div>
+        `;
+      })()}
+
+
+      <!-- SIGNAL CONSTELLATION — live signal usage across open positions -->
+      ${(() => {
+        const SIG_META = {
+          insider:         { ico: '👤', name: 'Insider buys',     accent: '#22c55e' },
+          institutional:   { ico: '🏦', name: '13F flows',        accent: '#6366f1' },
+          congress:        { ico: '🏛',  name: 'Congress',         accent: '#f59e0b' },
+          political:       { ico: '🗳',  name: 'Political bets',   accent: '#ec4899' },
+          activist:        { ico: '⚔️',  name: 'Activist 13D',     accent: '#dc2626' },
+          edgar:           { ico: '📜', name: 'EDGAR filings',    accent: '#8b5cf6' },
+          short_interest:  { ico: '📉', name: 'Short squeeze',    accent: '#ef4444' },
+          uoa:             { ico: '🎯', name: 'Unusual options',  accent: '#06b6d4' },
+          supply_chain:    { ico: '🚚', name: 'Supply chain',     accent: '#a16207' },
+          social_velocity: { ico: '📢', name: 'Social velocity',  accent: '#0ea5e9' },
+          prediction:      { ico: '⚡', name: 'Prediction model', accent: '#14b8a6' },
+          chicanery:       { ico: '🕸️', name: 'Chicanery patterns', accent: '#a855f7' },
+        };
+        // Roll any `chicanery:<kind>` sub-tag up to the single `chicanery` constellation node.
+        const _normSig = (s) => (s || '').toLowerCase().startsWith('chicanery:') ? 'chicanery' : s;
+        // Live usage from OPEN positions
+        const liveUse = {};
+        const totalOpenN = (() => { let n=0; regimes.forEach(r => n += (r.positions || []).length); return n; })();
+        regimes.forEach(r => (r.positions || []).forEach(p => {
+          const uniq = new Set((p.sources || []).map(_normSig));
+          uniq.forEach(s => { liveUse[s] = (liveUse[s] || 0) + 1; });
+        }));
+        // Win-rate from CLOSED trades per signal
+        const closedAll = ((_regimeRunnerTrades && _regimeRunnerTrades.trades) || []).filter(t => t.kind === 'closed');
+        const wr = {};
+        closedAll.forEach(t => {
+          const uniq = new Set((t.sources || []).map(_normSig));
+          uniq.forEach(s => {
+            wr[s] = wr[s] || { n: 0, w: 0 };
+            wr[s].n += 1;
+            if ((t.pnl || 0) > 0) wr[s].w += 1;
+          });
+        });
+        const maxLive = Math.max(1, ...Object.values(liveUse));
+        const nodes = Object.keys(SIG_META).map(s => {
+          const m = SIG_META[s];
+          const live = liveUse[s] || 0;
+          const pct = totalOpenN ? Math.round((live / totalOpenN) * 100) : 0;
+          const winRate = (wr[s] && wr[s].n) ? Math.round((wr[s].w / wr[s].n) * 100) : null;
+          const intensity = (live / maxLive);  // 0..1
+          const heatCls = intensity > 0.66 ? 'ap-sig-node--hot' : (intensity > 0.33 ? 'ap-sig-node--warm' : (live > 0 ? 'ap-sig-node--cool' : 'ap-sig-node--dim'));
+          const activeCls = (_apSignalFilter === s) ? 'ap-sig-node--active' : (_apSignalFilter ? 'ap-sig-node--muted' : '');
+          const blurb = (_AP_SIG_BLURBS[s] || '').replace(/"/g, '&quot;');
+          return `
+            <div class="ap-sig-node ${heatCls} ${activeCls}" style="--node-accent:${m.accent}" data-sig="${s}" data-blurb="${blurb}" title="Click to filter the dashboard to trades using only ${m.name.toLowerCase()}">
+              <div class="ap-sig-popover">
+                <div class="ap-sig-popover-h">${m.ico} ${m.name}</div>
+                <div class="ap-sig-popover-b">${blurb}</div>
+                <div class="ap-sig-popover-stats">${live} live · ${winRate != null ? winRate + '% win rate (n=' + wr[s].n + ')' : 'no closes yet'}</div>
+                <div class="ap-sig-popover-hint">Click to filter →</div>
+              </div>
+              <div class="ap-sig-node-top">
+                <span class="ap-sig-ico">${m.ico}</span>
+                <span class="ap-sig-name">${m.name}</span>
+              </div>
+              <div class="ap-sig-node-stats">
+                <span class="ap-sig-live"><strong>${live}</strong> live</span>
+                <span class="ap-sig-pct">${pct}%</span>
+              </div>
+              <div class="ap-sig-bar"><div class="ap-sig-bar-fill" style="width:${(intensity * 100).toFixed(0)}%"></div></div>
+              ${(() => {
+                if (winRate != null) {
+                  return `<div class="ap-sig-wr">LIVE WR <strong>${winRate}%</strong> (n=${wr[s].n})</div>`;
+                }
+                // Fallback: pull historical backtest stats for this source
+                const bt = (_regimeSourceStats && _regimeSourceStats.sources && _regimeSourceStats.sources[s]) || null;
+                if (bt && bt.n > 0) {
+                  const aSign = bt.avgAlphaPp >= 0 ? '+' : '';
+                  return `<div class="ap-sig-wr ap-sig-wr--bt" title="From historical backtest across all 7 regimes">BACKTEST <strong>${bt.winRatePct}%</strong> · α ${aSign}${bt.avgAlphaPp.toFixed(1)}pp (n=${bt.n})</div>`;
+                }
+                return '<div class="ap-sig-wr ap-sig-wr--na">no data yet</div>';
+              })()}
+            </div>`;
+        }).join('');
+        return `
+          <div class="ap-block ap-block--constellation">
+            <div class="ap-block-h">
+              <h3 class="ap-block-title">Signal constellation</h3>
+              <span class="ap-block-sub">${Object.keys(SIG_META).length} sources · brightness = live usage</span>
+            </div>
+            <div class="ap-sig-grid">${nodes}</div>
+          </div>
+        `;
+      })()}
+
+      <!-- BLOCK 2: WHAT'S HAPPENED + PERFORMANCE (side-by-side) -->
+      <div class="ap-twocol">
+        <div class="ap-leftstack">
+          <div class="ap-block ap-block--timeline">
+            <div class="ap-block-h">
+              <h3 class="ap-block-title">What's happened</h3>
+              <span class="ap-block-sub">Next entry <strong>${_fmtEtDateTime(st.nextEntryRun)}</strong></span>
+            </div>
+            ${timelineHtml}
+          </div>
+          ${(() => {
+            // === NEXT MILESTONES — show the 3 closest upcoming achievements ===
+            const allClosed = ((_regimeRunnerTrades && _regimeRunnerTrades.trades) || []).filter(t => t.kind === 'closed');
+            const totalProfit = allClosed.reduce((s, t) => s + (t.pnl || 0), 0);
+            const sorted = [...allClosed].sort((a, b) => (b.exitDate || '').localeCompare(a.exitDate || ''));
+            let streak = 0;
+            for (const t of sorted) { if ((t.pnl || 0) > 0) streak++; else break; }
+            const maxCombo = allClosed.reduce((m, t) => Math.max(m, (t.sources || []).length), 0);
+            const sigSet = new Set();
+            allClosed.forEach(t => (t.sources || []).forEach(s => sigSet.add(s)));
+            // Compute the active alpha vs SPY (need a quick local calc since the perf IIFE may have filtered it)
+            const _startCap = (agg.capital || 50000);
+            const _curEq = (agg.totalEquity || _startCap);
+            const _portRet = _startCap ? (_curEq - _startCap) / _startCap * 100 : 0;
+            const _spyHist = (_regimeRunnerSpy && _regimeRunnerSpy.history) || [];
+            const _spyRet = (_spyHist.length >= 2) ? ((_spyHist[_spyHist.length-1].close - _spyHist[0].close) / _spyHist[0].close * 100) : 0;
+            const alphaPpNow = _portRet - _spyRet;
+
+            const MILESTONES = [
+              { icon: '📈', label: 'Cross +1pp alpha vs SPY',     cur: alphaPpNow, target: 1,   unit: 'pp', fmt: v => v.toFixed(2) + ' pp' },
+              { icon: '📈', label: 'Cross +3pp alpha vs SPY',     cur: alphaPpNow, target: 3,   unit: 'pp', fmt: v => v.toFixed(2) + ' pp' },
+              { icon: '📈', label: 'Cross +5pp alpha vs SPY',     cur: alphaPpNow, target: 5,   unit: 'pp', fmt: v => v.toFixed(2) + ' pp' },
+              { icon: '💵', label: 'Bank $100 profit',            cur: totalProfit, target: 100,   fmt: v => '$' + v.toFixed(0) },
+              { icon: '💰', label: 'Bank $500 profit',            cur: totalProfit, target: 500,   fmt: v => '$' + v.toFixed(0) },
+              { icon: '🏆', label: 'Bank $1,000 profit',          cur: totalProfit, target: 1000,  fmt: v => '$' + v.toFixed(0) },
+              { icon: '👑', label: 'Bank $5,000 profit',          cur: totalProfit, target: 5000,  fmt: v => '$' + v.toFixed(0) },
+              { icon: '🔥', label: '5 wins in a row',             cur: streak, target: 5,   fmt: v => v + ' wins' },
+              { icon: '🔥', label: '10 wins in a row',            cur: streak, target: 10,  fmt: v => v + ' wins' },
+              { icon: '🌋', label: '25 wins in a row',            cur: streak, target: 25,  fmt: v => v + ' wins' },
+              { icon: '💎', label: '50 wins in a row',            cur: streak, target: 50,  fmt: v => v + ' wins' },
+              { icon: '🧬', label: 'Trade on all 11 signal types', cur: sigSet.size, target: 11, fmt: v => v + ' / 11' },
+              { icon: '⚡', label: 'Hit a 5-signal combo',         cur: maxCombo, target: 5,   fmt: v => v + ' signals' },
+              { icon: '🌀', label: 'Hit an 8-signal combo',        cur: maxCombo, target: 8,   fmt: v => v + ' signals' },
+              { icon: '🎆', label: 'Hit a 10-signal combo',        cur: maxCombo, target: 10,  fmt: v => v + ' signals' },
+            ];
+            // Show the 3 closest milestones that are NOT yet done, sorted by progress descending (most-almost-there first)
+            const pending = MILESTONES.filter(m => m.cur < m.target)
+              .map(m => ({ ...m, pct: Math.min(100, Math.max(0, (m.cur / m.target) * 100)) }))
+              .sort((a, b) => b.pct - a.pct)
+              .slice(0, 4);
+            if (!pending.length) {
+              return `<div class="ap-block ap-block--missions">
+                <div class="ap-block-h"><h3 class="ap-block-title">Next milestones</h3><span class="ap-block-sub">all cleared</span></div>
+                <div class="ap-missions-empty">🎯 You've cleared every milestone. Time to invent new ones.</div>
+              </div>`;
+            }
+            const rows = pending.map(m => `
+              <div class="ap-mission" title="${(m.target - m.cur).toFixed(2)} ${m.unit || ''} to go">
+                <div class="ap-mission-head">
+                  <span class="ap-mission-ico">${m.icon}</span>
+                  <span class="ap-mission-label">${m.label}</span>
+                  <span class="ap-mission-pct">${m.pct.toFixed(0)}%</span>
+                </div>
+                <div class="ap-mission-bar"><div class="ap-mission-fill ${m.pct >= 90 ? 'ap-mission-fill--close' : ''}" style="width:${m.pct.toFixed(1)}%"></div></div>
+                <div class="ap-mission-vals"><span>${m.fmt(m.cur)}</span><span class="ap-mission-target">${m.fmt(m.target)}</span></div>
+              </div>
+            `).join('');
+            return `<div class="ap-block ap-block--missions">
+              <div class="ap-block-h"><h3 class="ap-block-title">Next milestones</h3><span class="ap-block-sub">${pending.length} in progress</span></div>
+              <div class="ap-missions">${rows}</div>
+            </div>`;
+          })()}
+          ${(() => {
+            // === TROPHY CASE — show all achievements, locked ones grayed out ===
+            let unlocked = new Set();
+            try { unlocked = new Set(JSON.parse(localStorage.getItem('apAchievements') || '[]')); } catch (e) {}
+            const cells = _AP_ACHIEVEMENTS.map(a => {
+              const earned = unlocked.has(a.id);
+              return `<div class="ap-trophy ${earned ? 'ap-trophy--earned' : 'ap-trophy--locked'}" title="${a.label.replace(/"/g,'&quot;')} — ${a.desc.replace(/"/g,'&quot;')}">
+                <div class="ap-trophy-icon">${earned ? a.icon : '🔒'}</div>
+                <div class="ap-trophy-label">${earned ? a.label : '???'}</div>
+                <div class="ap-trophy-desc">${earned ? a.desc : a.desc}</div>
+              </div>`;
+            }).join('');
+            const earnedN = [..._AP_ACHIEVEMENTS].filter(a => unlocked.has(a.id)).length;
+            return `<div class="ap-block ap-block--trophies">
+              <div class="ap-block-h"><h3 class="ap-block-title">Trophy case</h3><span class="ap-block-sub">${earnedN} / ${_AP_ACHIEVEMENTS.length} unlocked</span></div>
+              <div class="ap-trophies">${cells}</div>
+            </div>`;
+          })()}
+        </div>
+        ${perfHtml}
       </div>
 
-      <div class="ap-stats">
-        <div class="ap-stat"><div class="ap-stat-l">Open</div><div class="ap-stat-v">${bk.openPositions || 0}</div></div>
-        <div class="ap-stat"><div class="ap-stat-l">Deployed</div><div class="ap-stat-v">$${deployed.toLocaleString(undefined, {maximumFractionDigits:0})}</div></div>
-        <div class="ap-stat"><div class="ap-stat-l">Cash</div><div class="ap-stat-v">$${cash.toLocaleString(undefined, {maximumFractionDigits:0})}</div></div>
-        <div class="ap-stat"><div class="ap-stat-l">Closed</div><div class="ap-stat-v">${bk.closedTrades || 0}</div></div>
-        <div class="ap-stat"><div class="ap-stat-l">Realized P&L</div><div class="ap-stat-v ${realized >= 0 ? 'bull' : 'bear'}">${realized >= 0 ? '+' : '−'}$${Math.abs(realized).toFixed(2)}</div></div>
-        <div class="ap-stat"><div class="ap-stat-l">α vs SPY</div><div class="ap-stat-v ${cumAlpha >= 0 ? 'bull' : 'bear'}">${cumAlpha >= 0 ? '+' : ''}${cumAlpha}pp</div></div>
+      <!-- BLOCK 3: RESULTS BY STRATEGY -->
+      <div class="ap-block ap-block--results">
+        <div class="ap-block-h">
+          <h3 class="ap-block-title">Results by strategy</h3>
+          <span class="ap-block-sub">isolated $10K paper book each</span>
+        </div>
+        <table class="ap-results">
+          <thead><tr><th>Strategy</th><th class="ap-row-num">Return</th><th class="ap-row-num">Open</th><th class="ap-row-num">Closed</th><th class="ap-row-num">WR</th><th class="ap-row-num">Live α</th><th class="ap-row-num" title="Bayesian posterior on backtest alpha: shrunk mean ± 90% credible half-width, with P(true α&gt;0). This is the evidence-based expectation, honest about small-sample uncertainty.">Expected α (90% CI)</th></tr></thead>
+          <tbody>${resultsRows}</tbody>
+        </table>
+        <div class="ap-results-foot">Expected α = Bayesian posterior on historical backtest, shrunk toward zero for small samples. The ± is the 90% credible half-width; the % is P(true α&gt;0). Live α populates as paper trades close.</div>
       </div>
 
-      <div class="ap-positions-wrap">
-        <h3 class="ap-positions-title">What autopilot is holding right now</h3>
-        ${positionsHtml}
-      </div>
+      <!-- TICKER CONCENTRATION — exposes how much the regimes overlap -->
+      ${(() => {
+        const c = _regimeConcentration;
+        if (!c || !c.concentration || !c.concentration.length) return '';
+        const concRows = c.concentration.slice(0, 12).map(t => {
+          const pct = Math.min(100, t.capUtilization);
+          const cls = t.atCap ? 'ap-conc-fill--cap' : (pct > 70 ? 'ap-conc-fill--hot' : pct > 40 ? 'ap-conc-fill--warm' : 'ap-conc-fill--cool');
+          const atCapBadge = t.atCap ? '<span class="ap-conc-cap-badge">AT CAP</span>' : '';
+          return `
+            <div class="ap-conc-row">
+              <div class="ap-conc-row-l">
+                <strong class="ap-conc-ticker">${escapeHtml(t.ticker)}</strong>
+                <span class="ap-conc-regimes">held by <strong>${t.regimes.length}</strong> regime${t.regimes.length === 1 ? '' : 's'}</span>
+              </div>
+              <div class="ap-conc-bar"><div class="ap-conc-fill ${cls}" style="width:${pct.toFixed(1)}%"></div></div>
+              <div class="ap-conc-row-r">
+                <span class="ap-conc-dollars">$${t.totalCost.toFixed(0)}</span>
+                <span class="ap-conc-pct">${t.portfolioPct.toFixed(2)}%</span>
+                ${atCapBadge}
+              </div>
+            </div>`;
+        }).join('');
+        const nAtCap = c.concentration.filter(t => t.atCap).length;
+        return `
+          <div class="ap-block ap-block--concentration">
+            <div class="ap-block-h">
+              <h3 class="ap-block-title">Ticker concentration</h3>
+              <span class="ap-block-sub">${c.uniqueTickers} unique names · ${c.capPct}% per-ticker cap (\$${c.capDollars.toFixed(0)} max each)${nAtCap ? ` · <strong>${nAtCap} at cap</strong>` : ''}</span>
+            </div>
+            <div class="ap-conc-list">${concRows}</div>
+          </div>
+        `;
+      })()}
 
-      <div class="ap-halt-rules">
-        <span class="ap-halt-rules-label">Auto-halt fires when:</span>
-        <span class="ap-halt-rule">equity drops &gt; ${Math.abs((d.thresholds && d.thresholds.maxDrawdownPct) || -15)}%</span>
-        <span class="ap-halt-rule">${(d.thresholds && d.thresholds.negAlphaMinClosed) || 20} closed trades with neg avg α</span>
-        <span class="ap-halt-rule">${(d.thresholds && d.thresholds.manualLeadMinClosed) || 50} closed + manual book leads by &gt;${(d.thresholds && d.thresholds.manualLeadGapPp) || 5}pp</span>
+      <!-- LAST 24H TRADING SUMMARY — one-sentence plain-English why-it-fired per trade -->
+      ${(() => {
+        const allTrades = (_regimeRunnerTrades && _regimeRunnerTrades.trades) || [];
+        if (!allTrades.length) return '';
+
+        // Build a ticker → name lookup from data.js's tickerMetadata
+        const tickerToName = {};
+        try {
+          if (typeof tickerMetadata !== 'undefined' && Array.isArray(tickerMetadata)) {
+            tickerMetadata.forEach(t => { if (t.ticker) tickerToName[t.ticker] = t.companyName || t.ticker; });
+          }
+        } catch (e) {}
+
+        // Filter to trades from today or yesterday (calendar). If none, take the most recent ~8.
+        const todayISO    = new Date().toISOString().slice(0, 10);
+        const ydayObj     = new Date(); ydayObj.setDate(ydayObj.getDate() - 1);
+        const ydayISO     = ydayObj.toISOString().slice(0, 10);
+        let recent = allTrades.filter(t => {
+          const d = t.kind === 'closed' ? t.exitDate : t.entryDate;
+          return d === todayISO || d === ydayISO;
+        });
+        if (!recent.length) {
+          recent = allTrades.slice()
+            .sort((a, b) => (b.entryDate || '').localeCompare(a.entryDate || ''))
+            .slice(0, 8);
+        }
+        // Newest first
+        recent.sort((a, b) => {
+          const da = a.kind === 'closed' ? a.exitDate : a.entryDate;
+          const db = b.kind === 'closed' ? b.exitDate : b.entryDate;
+          return (db || '').localeCompare(da || '');
+        });
+        // Cap at 12 to keep the panel scannable; everything else stays in the holdings table below
+        const cap = 12;
+        const shown = recent.slice(0, cap);
+        const remainder = recent.length - shown.length;
+
+        // === Plain-English phrase per signal source ===
+        const SOURCE_PHRASE = {
+          insider:         'insiders bought their own stock',
+          institutional:   'hedge funds and asset managers increased their stakes',
+          congress:        'a member of Congress traded the name',
+          political:       'prediction markets and PAC money leaned bullish',
+          activist:        'an activist filed a 13D',
+          edgar:           'a fresh material filing hit EDGAR',
+          short_interest:  'short interest spiked',
+          uoa:             'unusual options volume flagged',
+          supply_chain:    'supply chain signals accelerated',
+          social_velocity: 'social mentions surged',
+          prediction:      'the prediction model scored it high-conviction',
+        };
+        const CHIC_PHRASE = {
+          power_triangle:   'a Power Triangle pattern lit up (lobbying spend, member trade, and scheduled committee action all aligned)',
+          spousal_conflict: 'a Congress member\'s spouse traded the name ahead of a policy catalyst',
+          revolving_door:   'a revolving-door appointment created a new insider relationship',
+          court_capture:    'a court-capture pattern emerged from the litigation venue',
+          fara_convergence: 'FARA filings converged with the contractor relationship',
+        };
+        const phraseFor = (s) => {
+          if (!s) return '';
+          if (s.toLowerCase().startsWith('chicanery:')) {
+            const sub = s.split(':')[1] || '';
+            return CHIC_PHRASE[sub] || `a chicanery ${sub.replace(/_/g,' ')} pattern fired`;
+          }
+          return SOURCE_PHRASE[s] || s;
+        };
+
+        // Join a list with Oxford commas and a final "and"
+        const joinAnd = (arr) => {
+          if (arr.length === 0) return '';
+          if (arr.length === 1) return arr[0];
+          if (arr.length === 2) return `${arr[0]} and ${arr[1]}`;
+          return `${arr.slice(0, -1).join(', ')}, and ${arr[arr.length - 1]}`;
+        };
+
+        const _shortStrategy = (n) => (n || '')
+          .replace('Smart-money convergence','smart-money convergence')
+          .replace('Ultra-fresh signals','ultra-fresh signals')
+          .replace('Activist 13D filing','activist 13D')
+          .replace('Forensic anomaly only','forensic anomaly')
+          .replace('Mid-cap only convergence','mid-cap convergence')
+          .replace('Chicanery patterns','chicanery')
+          .replace('Chicanery × Congress','chicanery × Congress')
+          .replace('Insider × Institutional','insider × institutional')
+          .replace('Institutional × Prediction','institutional × prediction');
+
+        const _agoString = (iso) => {
+          if (iso === todayISO) return 'today';
+          if (iso === ydayISO) return 'yesterday';
+          try {
+            const d = new Date(iso + 'T12:00:00');
+            const days = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+            const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+            return `${days[d.getDay()]} ${months[d.getMonth()]} ${d.getDate()}`;
+          } catch (e) { return iso; }
+        };
+
+        // Short nouns for compact summaries when there are too many signals to spell out
+        const SHORT_NOUN = {
+          insider: 'insiders', institutional: 'hedge funds', congress: 'Congress',
+          political: 'political bettors', activist: 'activists', edgar: 'EDGAR filings',
+          short_interest: 'short squeezes', uoa: 'options activity',
+          supply_chain: 'supply chain data', social_velocity: 'social momentum',
+          prediction: 'the model',
+        };
+
+        const buildSentence = (t) => {
+          const strat = _shortStrategy(t.regimeName || t.regimeId);
+          if (t.kind === 'closed') {
+            const ret = t.returnPct || 0;
+            const pnl = t.pnl || 0;
+            const reasonNice = ({
+              stop:      'hit its stop-loss',
+              target:    'hit its profit target',
+              max_hold:  'aged out of its max-hold window',
+              'max-hold':'aged out of its max-hold window',
+            })[t.exitReason] || (t.exitReason || 'closed');
+            return `Sold at $${(t.exitPrice||0).toFixed(2)} for ${ret >= 0 ? 'a ' : ''}${ret >= 0 ? '+' : ''}${ret.toFixed(1)}% ${pnl >= 0 ? 'gain' : 'loss'} (${pnl >= 0 ? '+' : '−'}$${Math.abs(pnl).toFixed(0)}) because it ${reasonNice}.`;
+          }
+          // Open / entry — describe why we got in.
+          // Chicanery patterns are always called out explicitly (they're the central thesis).
+          const srcs = t.sources || [];
+          const chicSrcs   = srcs.filter(s => (s || '').toLowerCase().startsWith('chicanery:'));
+          const normalSrcs = srcs.filter(s => !(s || '').toLowerCase().startsWith('chicanery:'));
+
+          let openingClause;
+          if (normalSrcs.length >= 5) {
+            // Many signals: compress to a count + a few names
+            const top = normalSrcs.slice(0, 4).map(s => SHORT_NOUN[s] || s);
+            openingClause = `${normalSrcs.length} independent signals converged (${joinAnd(top)} and more)`;
+          } else if (normalSrcs.length >= 1) {
+            openingClause = joinAnd(normalSrcs.map(phraseFor).filter(Boolean));
+          } else {
+            openingClause = 'the chicanery pattern fired';
+          }
+
+          let chicClause = '';
+          if (chicSrcs.length === 1) {
+            chicClause = `, plus ${phraseFor(chicSrcs[0])}`;
+          } else if (chicSrcs.length > 1) {
+            const names = chicSrcs.map(s => (s.split(':')[1] || '').replace(/_/g, ' '));
+            chicClause = `, plus ${chicSrcs.length} chicanery patterns lit up simultaneously (${names.join(', ')})`;
+          }
+
+          return `The <strong>${escapeHtml(strat)}</strong> strategy bought it at $${(t.entryPrice||0).toFixed(2)} because ${openingClause}${chicClause}.`;
+        };
+
+        const cardsHtml = shown.map(t => {
+          const ticker = t.ticker || '';
+          const name = tickerToName[ticker] || ticker;
+          const isClosed = t.kind === 'closed';
+          const dateISO = isClosed ? t.exitDate : t.entryDate;
+          const ago = _agoString(dateISO);
+          const action = isClosed
+            ? ((t.pnl || 0) >= 0 ? 'WIN'  : 'LOSS')
+            : 'BUY';
+          const actionCls = isClosed
+            ? ((t.pnl || 0) >= 0 ? 'ap-narr-tag--win'  : 'ap-narr-tag--loss')
+            : 'ap-narr-tag--buy';
+          return `
+            <div class="ap-narr-row" data-ticker="${escapeHtml(ticker)}">
+              <div class="ap-narr-head">
+                <span class="ap-narr-tag ${actionCls}">${action}</span>
+                <strong class="ap-narr-ticker">${escapeHtml(ticker)}</strong>
+                <span class="ap-narr-name">${escapeHtml(name)}</span>
+                <span class="ap-narr-when">${ago}</span>
+              </div>
+              <div class="ap-narr-sentence">${buildSentence(t)}</div>
+            </div>
+          `;
+        }).join('');
+
+        const moreNote = remainder > 0
+          ? `<div class="ap-narr-more">+ ${remainder} more in the last 24 hours. Full list in the holdings table below.</div>`
+          : '';
+
+        const noClosesNote = !shown.some(t => t.kind === 'closed')
+          ? `<div class="ap-narr-note">Nothing has closed yet. Positions need to hit stop, target, or max-hold to exit. Updates will appear here as soon as that happens.</div>`
+          : '';
+
+        return `
+          <div class="ap-block ap-block--narrative">
+            <div class="ap-block-h">
+              <h3 class="ap-block-title">Last 24 hours</h3>
+              <span class="ap-block-sub">${shown.length} trade${shown.length === 1 ? '' : 's'} · plain-English</span>
+            </div>
+            <div class="ap-narr-list">${cardsHtml}</div>
+            ${moreNote}
+            ${noClosesNote}
+          </div>
+        `;
+      })()}
+
+      <!-- CURRENT HOLDINGS — table of every open position, with WHY and PERFORMANCE -->
+      ${(() => {
+        const allTrades = (_regimeRunnerTrades && _regimeRunnerTrades.trades) || [];
+        const openTrades = allTrades.filter(t => t.kind === 'open');
+        if (!openTrades.length) return '';
+
+        // Friendly source labels (short form for table compactness)
+        const SHORT_SIG = {
+          insider: 'insider', institutional: '13F', congress: 'congress',
+          political: 'political', activist: 'activist', edgar: 'EDGAR',
+          short_interest: 'short', uoa: 'UOA', supply_chain: 'supply',
+          social_velocity: 'social', prediction: 'prediction',
+        };
+        const shortSig = (s) => {
+          if (!s) return '';
+          if (s.toLowerCase().startsWith('chicanery:')) {
+            const sub = s.split(':')[1] || '';
+            return '🕸️ ' + sub.replace(/_/g, ' ');
+          }
+          return SHORT_SIG[s] || s;
+        };
+
+        const _fmtDateShort = (iso) => {
+          if (!iso) return '—';
+          try {
+            const d = new Date(iso + 'T12:00:00');
+            const days = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+            const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+            return `${days[d.getDay()]} ${months[d.getMonth()]} ${d.getDate()}`;
+          } catch (e) { return iso; }
+        };
+
+        const _shortRegime = (name) => (name || '')
+          .replace('Smart-money convergence','smart-money')
+          .replace('Ultra-fresh signals','ultra-fresh')
+          .replace('Activist 13D filing','activist-13d')
+          .replace('Forensic anomaly only','anomaly-edge')
+          .replace('Mid-cap only convergence','mid-cap')
+          .replace('Chicanery patterns','chicanery')
+          .replace('Chicanery × Congress','chicanery×congress')
+          .replace('Insider × Institutional','insider×inst')
+          .replace('Institutional × Prediction','inst×prediction')
+          .replace('Prediction × Insider × Institutional (model + 2)','model+inst+insider');
+
+        // Build the rows
+        const rows = openTrades.map(t => {
+          const entry = t.entryPrice || 0;
+          const now = t.currentPrice || entry;
+          const pnlPct = entry ? ((now - entry) / entry * 100) : 0;
+          const pnlDollar = (t.shares || 0) * (now - entry);
+          const isStale = (entry > 0 && Math.abs(now - entry) < 0.001);
+          // Compute days held from entry date
+          let daysHeld = 0;
+          try {
+            const e = new Date(t.entryDate + 'T12:00:00');
+            daysHeld = Math.floor((new Date() - e) / 86400000);
+          } catch (err) {}
+          return {
+            ticker:    t.ticker || '',
+            entryDate: t.entryDate,
+            entry, now, pnlPct, pnlDollar, isStale, daysHeld,
+            strategy:  _shortRegime(t.regimeName || t.regimeId),
+            regimeId:  t.regimeId,
+            sources:   t.sources || [],
+          };
+        });
+        // Default sort: P&L desc (winners at top). Stale positions sort to the bottom.
+        rows.sort((a, b) => {
+          if (a.isStale !== b.isStale) return a.isStale ? 1 : -1;
+          return b.pnlPct - a.pnlPct;
+        });
+
+        const totalUnrealized = rows.reduce((s, r) => s + r.pnlDollar, 0);
+        const allStale = rows.every(r => r.isStale);
+
+        // Display the why chips — first 4 sources, then "+N" if more
+        const whyChipsHtml = (sources) => {
+          const display = sources.slice(0, 4);
+          const more = sources.length - display.length;
+          const chips = display.map(s => `<span class="ap-hold-chip">${escapeHtml(shortSig(s))}</span>`).join('');
+          const moreChip = more > 0 ? `<span class="ap-hold-chip ap-hold-chip--more" title="${sources.slice(4).map(escapeHtml).join(', ')}">+${more}</span>` : '';
+          return chips + moreChip;
+        };
+
+        const rowsHtml = rows.map(r => `
+          <tr class="ap-hold-row ap-hold-row--${r.pnlPct >= 0 ? 'up' : 'down'} ${r.isStale ? 'ap-hold-row--stale' : ''}" data-ticker="${escapeHtml(r.ticker)}">
+            <td class="ap-hold-date">${_fmtDateShort(r.entryDate)}<span class="ap-hold-days">${r.daysHeld === 0 ? 'today' : r.daysHeld + 'd ago'}</span></td>
+            <td class="ap-hold-ticker"><strong>${escapeHtml(r.ticker)}</strong></td>
+            <td class="ap-hold-strat">${escapeHtml(r.strategy)}</td>
+            <td class="ap-row-num ap-hold-px">$${r.entry.toFixed(2)}</td>
+            <td class="ap-row-num ap-hold-px">$${r.now.toFixed(2)}${r.isStale ? '<span class="ap-hold-stale">stale</span>' : ''}</td>
+            <td class="ap-row-num ap-hold-pnl ${r.pnlPct >= 0 ? 'bull' : 'bear'}">
+              <div class="ap-hold-pnl-pct">${r.pnlPct >= 0 ? '+' : ''}${r.pnlPct.toFixed(2)}%</div>
+              <div class="ap-hold-pnl-dollar">${r.pnlDollar >= 0 ? '+' : '−'}$${Math.abs(r.pnlDollar).toFixed(2)}</div>
+            </td>
+            <td class="ap-hold-why">${whyChipsHtml(r.sources)}</td>
+          </tr>
+        `).join('');
+
+        const sub = allStale
+          ? `${rows.length} positions · prices stale (market closed) · sorted by strategy`
+          : `${rows.length} positions · sorted by P&amp;L · unrealized total ${totalUnrealized >= 0 ? '+' : '−'}$${Math.abs(totalUnrealized).toFixed(0)}`;
+
+        return `
+          <div class="ap-block ap-block--holdings">
+            <div class="ap-block-h">
+              <h3 class="ap-block-title">What's in the book right now</h3>
+              <span class="ap-block-sub">${sub}</span>
+            </div>
+            <div class="ap-holdings-scroll">
+              <table class="ap-holdings">
+                <thead>
+                  <tr>
+                    <th>Bought</th>
+                    <th>Ticker</th>
+                    <th>Strategy</th>
+                    <th class="ap-row-num">Entry</th>
+                    <th class="ap-row-num">Now</th>
+                    <th class="ap-row-num">P&amp;L</th>
+                    <th>Why</th>
+                  </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      })()}
+
+      ${positionsBlock}
+
+      <!-- BLOCK 4: TRADE LEDGER — every entry & exit autopilot has made -->
+      ${(() => {
+        const all = (_regimeRunnerTrades && _regimeRunnerTrades.trades) || [];
+        const totalClosed = (_regimeRunnerTrades && _regimeRunnerTrades.totalClosed) || 0;
+        const totalOpen   = (_regimeRunnerTrades && _regimeRunnerTrades.totalOpen) || 0;
+        // Filter
+        let rows = all;
+        if (_ledgerFilter === 'closed') rows = rows.filter(r => r.kind === 'closed');
+        else if (_ledgerFilter === 'open') rows = rows.filter(r => r.kind === 'open');
+        else if (_ledgerFilter && _ledgerFilter.startsWith('regime:')) {
+          const rid = _ledgerFilter.split(':')[1];
+          rows = rows.filter(r => r.regimeId === rid);
+        }
+        const total = rows.length;
+        const shown = rows.slice(0, _ledgerLimit);
+
+        const filterChip = (key, label, count) => {
+          const active = (_ledgerFilter === key) ? 'is-active' : '';
+          return `<button type="button" class="ap-ledger-chip ${active}" data-filter="${escapeHtml(key)}">${escapeHtml(label)}<span class="ap-ledger-chip-n">${count}</span></button>`;
+        };
+
+        // Per-regime counts for the filter chips
+        const perRegime = {};
+        all.forEach(r => { perRegime[r.regimeId] = (perRegime[r.regimeId] || 0) + 1; });
+
+        // One row per ACTION (buy or sell), not per trade. Closed trades
+        // produce 2 rows (BUY + SELL); open positions produce 1 (BUY).
+        // 5 columns: Date · Action · Ticker (strategy) · Price · Why/Result
+        const _fmtFriendlyDate = (iso) => {
+          if (!iso) return '—';
+          try {
+            const d = new Date(iso + 'T12:00:00');
+            const days = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+            const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+            return `${days[d.getDay()]} ${months[d.getMonth()]} ${d.getDate()}`;
+          } catch (e) { return iso; }
+        };
+
+        const _whyText = (srcs) => {
+          if (!srcs || !srcs.length) return 'manual';
+          return srcs.slice(0, 4).join(' + ');
+        };
+
+        const tradeActionRows = (t) => {
+          const isClosed = t.kind === 'closed';
+          const sources = t.sources || [];
+          const buyRow = `
+            <tr class="ap-ledger-row ap-ledger-row--buy" data-ticker="${escapeHtml(t.ticker || '')}">
+              <td class="ap-ledger-date">${_fmtFriendlyDate(t.entryDate)}</td>
+              <td><span class="ap-ledger-action ap-ledger-action--buy">BOUGHT</span></td>
+              <td><strong>${escapeHtml(t.ticker || '')}</strong><span class="ap-ledger-strat-inline"> · ${escapeHtml(t.regimeName || t.regimeId)}</span></td>
+              <td class="ap-ledger-price">$${(t.entryPrice || 0).toFixed(2)}</td>
+              <td class="ap-ledger-why"><span class="ap-ledger-because">because:</span> ${escapeHtml(_whyText(sources))}</td>
+            </tr>
+          `;
+          if (!isClosed) {
+            // Open position — add a "holding" row showing current state
+            const now = t.currentPrice || t.entryPrice || 0;
+            const entry = t.entryPrice || 0;
+            const pnl = entry ? ((now - entry) / entry * 100) : 0;
+            const pnlCls = pnl >= 0 ? 'bull' : 'bear';
+            const holdRow = `
+              <tr class="ap-ledger-row ap-ledger-row--hold" data-ticker="${escapeHtml(t.ticker || '')}">
+                <td class="ap-ledger-date">— now —</td>
+                <td><span class="ap-ledger-action ap-ledger-action--hold">HOLDING</span></td>
+                <td>${escapeHtml(t.ticker || '')}</td>
+                <td class="ap-ledger-price">$${now.toFixed(2)} ${t.isStale ? '<span class="ap-ledger-stale">stale</span>' : `<span class="${pnlCls}">(${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}%)</span>`}</td>
+                <td class="ap-ledger-why ap-ledger-why--meta">stop $${(t.stopLoss || 0).toFixed(2)} · target $${(t.takeProfit || 0).toFixed(2)}</td>
+              </tr>
+            `;
+            return buyRow + holdRow;
+          }
+          // Closed: add SELL row underneath BUY
+          const ret = t.returnPct || 0;
+          const retCls = ret >= 0 ? 'bull' : 'bear';
+          const pnl = t.pnl || 0;
+          const pnlCls = pnl >= 0 ? 'bull' : 'bear';
+          const reasonText = {
+            'stop': 'hit stop-loss',
+            'target': 'hit profit target',
+            'max_hold': 'max hold time reached',
+            'max-hold': 'max hold time reached',
+            'still_open_at_end': 'forced close',
+          }[t.exitReason] || (t.exitReason || 'unknown');
+          const sellRow = `
+            <tr class="ap-ledger-row ap-ledger-row--sell" data-ticker="${escapeHtml(t.ticker || '')}">
+              <td class="ap-ledger-date">${_fmtFriendlyDate(t.exitDate)}</td>
+              <td><span class="ap-ledger-action ap-ledger-action--sell">SOLD</span></td>
+              <td>${escapeHtml(t.ticker || '')}</td>
+              <td class="ap-ledger-price">$${(t.exitPrice || 0).toFixed(2)} <span class="${retCls}">(${ret >= 0 ? '+' : ''}${ret.toFixed(2)}%)</span></td>
+              <td class="ap-ledger-why"><span class="${pnlCls}">${pnl >= 0 ? '+' : '−'}$${Math.abs(pnl).toFixed(2)}</span> · ${escapeHtml(reasonText)}${t.alphaPct != null ? ` · α ${t.alphaPct >= 0 ? '+' : ''}${t.alphaPct.toFixed(1)}pp` : ''}</td>
+            </tr>
+          `;
+          return buyRow + sellRow;
+        };
+
+        return `
+          <div class="ap-block ap-block--ledger">
+            <div class="ap-block-h">
+              <h3 class="ap-block-title">Every trade autopilot has made</h3>
+              <span class="ap-block-sub">${totalClosed} closed · ${totalOpen} open · click ticker for detail</span>
+            </div>
+            <div class="ap-ledger-filters">
+              ${filterChip('all', 'All', all.length)}
+              ${filterChip('closed', 'Closed', totalClosed)}
+              ${filterChip('open', 'Open', totalOpen)}
+              ${Object.entries(perRegime).map(([rid, n]) => filterChip('regime:' + rid, rid.replace('smart-money-convergence','SMC').replace('ultra-fresh','Ultra').replace('activist-13d','13D').replace('anomaly-edge','AE').replace('mid-cap-only','Mid'), n)).join('')}
+            </div>
+            <table class="ap-ledger ap-ledger--blotter">
+              <thead><tr>
+                <th>Date</th>
+                <th>Action</th>
+                <th>Ticker (strategy)</th>
+                <th class="ap-row-num">Price</th>
+                <th>Why / Result</th>
+              </tr></thead>
+              <tbody>${shown.map(tradeActionRows).join('') || '<tr><td colspan="5" class="ap-ledger-empty">No trades yet.</td></tr>'}</tbody>
+            </table>
+            ${total > _ledgerLimit ? `<button type="button" class="ap-btn ap-btn--ghost ap-ledger-more" id="rr-ledger-more">Show all ${total}</button>` : ''}
+          </div>
+        `;
+      })()}
+
+      <!-- COMPACT FOOTER -->
+      <div class="ap-footer">
+        <button type="button" class="ap-btn ap-btn--ghost" id="rr-show-positions">${showPosLabel}</button>
+        <span class="ap-footer-spacer"></span>
+        <button type="button" class="ap-btn ap-btn--ghost" id="rr-trigger-entry" title="Force entry cycle now">Run entry</button>
+        <button type="button" class="ap-btn ap-btn--theme" id="rr-theme-toggle" title="${curTheme === 'dark' ? 'Light mode' : 'Dark mode'}">${themeIcon}</button>
       </div>
     `;
 
     document.getElementById('rr-trigger-entry')?.addEventListener('click', () => _triggerRegimeCycle('entry'));
-    document.getElementById('rr-trigger-exit')?.addEventListener('click', () => _triggerRegimeCycle('exit'));
-    document.getElementById('rr-resume')?.addEventListener('click', async () => {
-      if (!confirm('Resume autopilot? Halt was triggered for a reason — make sure you\'ve investigated.')) return;
+    document.getElementById('rr-theme-toggle')?.addEventListener('click', _toggleAutopilotTheme);
+    document.getElementById('rr-show-positions')?.addEventListener('click', () => {
+      _showAutopilotPositions = !_showAutopilotPositions;
+      renderRegimeRunner();
+    });
+    document.getElementById('rr-ledger-more')?.addEventListener('click', () => {
+      _ledgerLimit = _ledgerLimit + 50;
+      renderRegimeRunner();
+    });
+    el.querySelectorAll('.ap-ledger-chip[data-filter]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        _ledgerFilter = btn.dataset.filter;
+        _ledgerLimit = 25;
+        renderRegimeRunner();
+      });
+    });
+    el.querySelectorAll('.ap-ledger-row[data-ticker]').forEach(row => {
+      row.addEventListener('click', () => {
+        const t = row.dataset.ticker;
+        if (t && typeof openDetailByTicker === 'function') openDetailByTicker(t);
+      });
+    });
+    document.getElementById('rr-resume-all')?.addEventListener('click', async () => {
+      if (!confirm('Resume all halted regimes?')) return;
       try {
         await fetchJSON(`${CGI_BIN}/api.py/regimes/runner/resume`);
-        if (typeof showToast === 'function') showToast('Autopilot resumed', 'success');
+        if (typeof showToast === 'function') showToast('All halts cleared', 'success');
         fetchRegimeRunner();
       } catch (e) {
         if (typeof showToast === 'function') showToast(`Resume failed: ${e}`, 'error');
@@ -5862,8 +7196,601 @@ updateDataStatus(dataMode);
         if (t && typeof openDetailByTicker === 'function') openDetailByTicker(t);
       });
     });
+    // Current Holdings table rows are click-to-detail too
+    el.querySelectorAll('.ap-hold-row[data-ticker]').forEach(row => {
+      row.addEventListener('click', () => {
+        const t = row.dataset.ticker;
+        if (t && typeof openDetailByTicker === 'function') openDetailByTicker(t);
+      });
+    });
+    // Last-24h narrative cards are click-to-detail too
+    el.querySelectorAll('.ap-narr-row[data-ticker]').forEach(row => {
+      row.addEventListener('click', () => {
+        const t = row.dataset.ticker;
+        if (t && typeof openDetailByTicker === 'function') openDetailByTicker(t);
+      });
+    });
+    // Signal Constellation: click a node to filter the dashboard to that signal
+    el.querySelectorAll('.ap-sig-node[data-sig]').forEach(node => {
+      node.addEventListener('click', () => {
+        const sig = node.dataset.sig;
+        _apSignalFilter = (_apSignalFilter === sig) ? null : sig;
+        renderRegimeRunner();
+      });
+    });
+    document.getElementById('rr-sigfilter-clear')?.addEventListener('click', () => {
+      _apSignalFilter = null;
+      renderRegimeRunner();
+    });
+
+    // === Game-feel: countdown, number tween, trade flashes, curve hover, tier celebration, achievements ===
+    _apStartCountdown();
+    _apTweenHeadline(aggRet);
+    _apDetectNewTrades((_regimeRunnerTrades && _regimeRunnerTrades.trades) || []);
+    _apAttachCurveHover();
+    _apCheckTierCrossing();
+    _apCheckSniperEngagement();
+    // Compute alphaPp + maxDD again here (cheap) for the achievement check
+    try {
+      const _allT = (_regimeRunnerTrades && _regimeRunnerTrades.trades) || [];
+      const _closed = _allT.filter(t => t.kind === 'closed' && t.exitDate);
+      const _startCap = (agg.capital || 50000);
+      const _curEq = (agg.totalEquity || _startCap);
+      const _portRet = _startCap ? (_curEq - _startCap) / _startCap * 100 : 0;
+      const _spyHist = (_regimeRunnerSpy && _regimeRunnerSpy.history) || [];
+      const _spyRet = (_spyHist.length >= 2) ? ((_spyHist[_spyHist.length-1].close - _spyHist[0].close) / _spyHist[0].close * 100) : 0;
+      const _alphaPp = _portRet - _spyRet;
+      // Quick max DD pass on cumulative running P&L
+      const _byDate = {};
+      _closed.forEach(t => { _byDate[t.exitDate] = (_byDate[t.exitDate] || 0) + (t.pnl || 0); });
+      const _dates = Object.keys(_byDate).sort();
+      let _peak = _startCap, _running = _startCap, _maxDD = 0;
+      _dates.forEach(d => { _running += _byDate[d]; _peak = Math.max(_peak, _running); const dd = ((_running - _peak) / _peak) * 100; if (dd < _maxDD) _maxDD = dd; });
+      _apCheckAchievements(_allT, _alphaPp, _maxDD);
+    } catch (e) { console.warn('achievement check failed', e); }
   }
   window.renderRegimeRunner = renderRegimeRunner;
+
+  // === Game-feel helpers ===
+  let _apCountdownInterval = null;
+  function _apStartCountdown() {
+    if (_apCountdownInterval) clearInterval(_apCountdownInterval);
+    const tick = () => {
+      const el = document.getElementById('rr-countdown');
+      if (!el) { clearInterval(_apCountdownInterval); _apCountdownInterval = null; return; }
+      const entryT = el.dataset.target;
+      const exitT  = el.dataset.exitTarget;
+      const now = new Date();
+      let bestMs = Infinity, label = 'NEXT SCAN';
+      if (entryT) {
+        const diff = new Date(entryT) - now;
+        if (diff > 0 && diff < bestMs) { bestMs = diff; label = 'NEXT ENTRY'; }
+      }
+      if (exitT) {
+        const diff = new Date(exitT) - now;
+        if (diff > 0 && diff < bestMs) { bestMs = diff; label = 'NEXT EXIT'; }
+      }
+      const labelEl = el.querySelector('.ap-countdown-label');
+      const timeEl  = el.querySelector('.ap-countdown-time');
+      if (labelEl) labelEl.textContent = label;
+      if (!isFinite(bestMs) || bestMs <= 0) { if (timeEl) timeEl.textContent = 'pending'; return; }
+      const h = Math.floor(bestMs / 3600000);
+      const m = Math.floor((bestMs % 3600000) / 60000);
+      const s = Math.floor((bestMs % 60000) / 1000);
+      const txt = h > 0
+        ? `${h}h ${String(m).padStart(2,'0')}m`
+        : `${m}:${String(s).padStart(2,'0')}`;
+      if (timeEl) timeEl.textContent = txt;
+      // Pulse when under 60 seconds
+      if (bestMs < 60000) el.classList.add('ap-countdown--imminent');
+      else el.classList.remove('ap-countdown--imminent');
+    };
+    tick();
+    _apCountdownInterval = setInterval(tick, 1000);
+  }
+
+  let _apLastHeadline = null;
+  function _apTweenHeadline(toVal) {
+    const el = document.getElementById('rr-headline-num');
+    if (!el) return;
+    const fromVal = (_apLastHeadline == null) ? toVal : _apLastHeadline;
+    _apLastHeadline = toVal;
+    if (Math.abs(fromVal - toVal) < 0.005) {
+      el.textContent = (toVal >= 0 ? '+' : '') + toVal.toFixed(2) + '%';
+      return;
+    }
+    // Pixar note: anticipation (compress) → overshoot → settle.
+    el.classList.add('ap-headline-num--anticipate');
+    setTimeout(() => {
+      el.classList.remove('ap-headline-num--anticipate');
+      el.classList.add('ap-headline-num--release');
+      const start = performance.now();
+      const dur = 720;
+      const fmt = (v) => (v >= 0 ? '+' : '') + v.toFixed(2) + '%';
+      // easeOutBack — overshoots target by ~5% before settling
+      const c1 = 1.20, c3 = c1 + 1;
+      const step = (t) => {
+        const p = Math.min(1, (t - start) / dur);
+        const eased = 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);
+        const cur = fromVal + (toVal - fromVal) * eased;
+        el.textContent = fmt(cur);
+        if (p < 1) requestAnimationFrame(step);
+        else setTimeout(() => el.classList.remove('ap-headline-num--release'), 200);
+      };
+      requestAnimationFrame(step);
+    }, 130);
+  }
+
+  // === Milestone celebration: confetti + centered toast when alpha tier crosses up ===
+  const _AP_TIER_ORDER = ['lose','flat','beat','strong','excep','legend'];
+  const _AP_TIER_LABELS = {
+    lose: 'LOSING TO MARKET', flat: 'FLAT', beat: 'BEATING THE MARKET',
+    strong: 'STRONG ALPHA', excep: 'EXCEPTIONAL', legend: 'LEGENDARY',
+  };
+  function _apCheckTierCrossing() {
+    const badge = document.querySelector('.ap-tier-badge');
+    if (!badge) return;
+    const m = badge.className.match(/ap-tier-badge--(\w+)/);
+    if (!m) return;
+    const currentTier = m[1];
+    let prevTier;
+    try { prevTier = localStorage.getItem('apLastAlphaTier'); } catch (e) { prevTier = null; }
+    const curIdx = _AP_TIER_ORDER.indexOf(currentTier);
+    const prevIdx = _AP_TIER_ORDER.indexOf(prevTier || '');
+    if (curIdx > prevIdx && prevIdx >= 0) {
+      // Crossed UP. Celebrate.
+      _apFireMilestoneCelebration(_AP_TIER_LABELS[currentTier] || currentTier.toUpperCase());
+    }
+    try { localStorage.setItem('apLastAlphaTier', currentTier); } catch (e) {}
+  }
+
+  // === SNIPER ENGAGEMENT ALERT ===
+  // The sniper taking a position is a rare, high-conviction event. Alert hard:
+  // a persistent banner (survives refresh until dismissed) + a browser notification
+  // (fires even when the tab is backgrounded). "Don't miss the shot."
+  let _apSniperBannerShownFor = null;
+  function _apCheckSniperEngagement() {
+    const sn = _regimeSniper;
+    const engagements = (sn && sn.engagements) || [];
+    if (!engagements.length) return;
+    const newest = engagements[0];   // sorted desc by ts server-side
+    let lastAcked;
+    try { lastAcked = localStorage.getItem('apSniperLastAck'); } catch (e) { lastAcked = null; }
+    // First-ever load: snapshot without alerting (avoid alerting on history)
+    if (lastAcked === null) {
+      try { localStorage.setItem('apSniperLastAck', newest.id); } catch (e) {}
+      return;
+    }
+    if (newest.id === lastAcked) return;            // already seen
+    if (_apSniperBannerShownFor === newest.id) return;  // banner already up this session
+    _apSniperBannerShownFor = newest.id;
+    // Count how many new engagements since last ack
+    const ackIdx = engagements.findIndex(e => e.id === lastAcked);
+    const fresh = ackIdx === -1 ? engagements.slice(0, 5) : engagements.slice(0, ackIdx);
+    _apFireSniperAlert(fresh);
+  }
+
+  function _apFireSniperAlert(engagements) {
+    const lead = engagements[0];
+    const more = engagements.length - 1;
+    const sizeStr = lead.sizePct != null ? `${lead.sizePct}% of book` : '';
+    const patternStr = (lead.pattern || '').replace('_', ' ');
+    const priceStr = lead.price != null ? `$${Number(lead.price).toFixed(2)}` : '';
+    const headline = `🎯 SNIPER ENGAGED — ${lead.ticker}`;
+    const detail = `Bought ${lead.ticker} ${priceStr} · ${sizeStr}${patternStr ? ' · ' + patternStr : ''}${more > 0 ? ` (+${more} more)` : ''}`;
+
+    // 1. Browser notification (works when tab is backgrounded)
+    try {
+      if ('Notification' in window) {
+        if (Notification.permission === 'granted') {
+          new Notification(headline, { body: detail, tag: 'sniper-' + lead.id, requireInteraction: true });
+        } else if (Notification.permission !== 'denied') {
+          Notification.requestPermission().then(p => {
+            if (p === 'granted') new Notification(headline, { body: detail, tag: 'sniper-' + lead.id, requireInteraction: true });
+          });
+        }
+      }
+    } catch (e) {}
+
+    // 2. Persistent in-app banner (survives re-render, dismiss to ack)
+    const existing = document.getElementById('rr-sniper-alert');
+    if (existing) existing.remove();
+    const el = document.createElement('div');
+    el.id = 'rr-sniper-alert';
+    el.className = 'ap-sniper-alert';
+    el.innerHTML = `
+      <div class="ap-sniper-alert-pulse"></div>
+      <div class="ap-sniper-alert-icon">🎯</div>
+      <div class="ap-sniper-alert-body">
+        <div class="ap-sniper-alert-h">SNIPER ENGAGED</div>
+        <div class="ap-sniper-alert-d"><strong>${(lead.ticker||'').replace(/[<>&]/g,'')}</strong> ${priceStr} · ${sizeStr}${patternStr ? ' · ' + patternStr.replace(/[<>&]/g,'') : ''}${more > 0 ? ` <span class="ap-sniper-alert-more">+${more} more</span>` : ''}</div>
+      </div>
+      <button type="button" class="ap-sniper-alert-x" title="Acknowledge">Got it ✓</button>
+    `;
+    document.body.appendChild(el);
+    el.querySelector('.ap-sniper-alert-x')?.addEventListener('click', () => {
+      try { localStorage.setItem('apSniperLastAck', lead.id); } catch (e) {}
+      el.classList.add('ap-sniper-alert--out');
+      setTimeout(() => el.remove(), 350);
+    });
+
+    // 3. Reuse the big centered celebration for visual punch
+    if (typeof _apBigEvent === 'function') {
+      _apBigEvent({ kind: 'entry', ticker: lead.ticker, price: lead.price,
+                    strategy: 'THE SNIPER', sources: lead.sources || [] });
+    }
+    if (typeof _apSpawnConfetti === 'function') _apSpawnConfetti();
+  }
+
+  function _apFireMilestoneCelebration(label) {
+    // Big centered toast banner
+    const banner = document.createElement('div');
+    banner.className = 'ap-milestone-banner';
+    banner.innerHTML = `
+      <div class="ap-milestone-icon">🏆</div>
+      <div class="ap-milestone-body">
+        <div class="ap-milestone-h">TIER UP</div>
+        <div class="ap-milestone-l">${label.replace(/[<>&]/g,'')}</div>
+      </div>
+    `;
+    document.body.appendChild(banner);
+    setTimeout(() => banner.classList.add('ap-milestone-banner--out'), 2800);
+    setTimeout(() => banner.remove(), 3400);
+    _apSpawnConfetti();
+  }
+
+  function _apSpawnConfetti() {
+    const colors = ['#22c55e','#16a34a','#fbbf24','#f59e0b','#6366f1','#ec4899','#06b6d4'];
+    const layer = document.createElement('div');
+    layer.className = 'ap-confetti-layer';
+    document.body.appendChild(layer);
+    const N = 90;
+    for (let i = 0; i < N; i++) {
+      const p = document.createElement('div');
+      p.className = 'ap-confetti';
+      const size = 6 + Math.random() * 8;
+      const left = Math.random() * 100;
+      const delay = Math.random() * 0.35;
+      const duration = 1.6 + Math.random() * 1.6;
+      const drift = (Math.random() - 0.5) * 220;
+      const rot = (Math.random() - 0.5) * 720;
+      p.style.cssText = `
+        left: ${left}%;
+        width: ${size}px; height: ${size * 0.6}px;
+        background: ${colors[i % colors.length]};
+        animation: ap-confetti-fall ${duration}s cubic-bezier(0.34, 0.5, 0.6, 1) ${delay}s forwards;
+        --drift: ${drift}px; --rot: ${rot}deg;
+      `;
+      layer.appendChild(p);
+    }
+    setTimeout(() => layer.remove(), 4200);
+  }
+
+  let _apLastTradeKeys = null;
+  function _apTradeKey(t) {
+    return `${t.regimeId}|${t.ticker}|${t.entryDate}|${t.kind === 'closed' ? ('x:' + t.exitDate) : 'o'}`;
+  }
+  function _apDetectNewTrades(trades) {
+    const currentKeys = new Set(trades.map(_apTradeKey));
+    // First render: just snapshot, don't flash everything
+    if (_apLastTradeKeys === null) { _apLastTradeKeys = currentKeys; return; }
+    const newOnes = [];
+    currentKeys.forEach(k => { if (!_apLastTradeKeys.has(k)) {
+      const t = trades.find(tt => _apTradeKey(tt) === k);
+      if (t) newOnes.push(t);
+    }});
+    _apLastTradeKeys = currentKeys;
+    // Cap at 4 flashes per refresh to avoid overflow
+    newOnes.slice(0, 4).forEach((t, i) => setTimeout(() => _apTradeFlash(t), i * 250));
+  }
+
+  function _apAttachCurveHover() {
+    const svg = document.getElementById('rr-perf-svg');
+    const d   = window._apPerfCurve;
+    if (!svg || !d) return;
+    const cursor   = document.getElementById('rr-perf-cursor');
+    const cPort    = document.getElementById('rr-perf-cursor-port');
+    const cSpy     = document.getElementById('rr-perf-cursor-spy');
+    const tip      = document.getElementById('rr-perf-tooltip');
+    if (!cursor || !cPort || !cSpy || !tip) return;
+    const tipDate  = tip.querySelector('.ap-perf-tip-date');
+    const tipPortV = tip.querySelector('.ap-perf-tip-v--port');
+    const tipSpyV  = tip.querySelector('.ap-perf-tip-v--spy');
+    const tipAlphaV= tip.querySelector('.ap-perf-tip-v--alpha');
+
+    const onMove = (e) => {
+      const rect = svg.getBoundingClientRect();
+      const xRel = e.clientX - rect.left;
+      // Convert pixel x → viewBox x
+      const xVB = (xRel / rect.width) * d.W;
+      // Find nearest point index
+      let bestI = 0, bestD = Infinity;
+      for (let i = 0; i < d.n; i++) {
+        const px = d.PAD_X + i * d.xStep;
+        const dd = Math.abs(px - xVB);
+        if (dd < bestD) { bestD = dd; bestI = i; }
+      }
+      const px = d.PAD_X + bestI * d.xStep;
+      const port = d.portPoints[bestI];
+      const spy  = d.spyPoints[bestI];
+      const portY = (d.H - d.PAD_B) - ((port.value - d.yMin) / d.yRange) * (d.H - d.PAD_T - d.PAD_B);
+      const spyY  = (d.H - d.PAD_B) - ((spy.value  - d.yMin) / d.yRange) * (d.H - d.PAD_T - d.PAD_B);
+      cursor.setAttribute('x1', px); cursor.setAttribute('x2', px);
+      cursor.style.opacity = 1;
+      cPort.setAttribute('cx', px); cPort.setAttribute('cy', portY); cPort.style.opacity = 1;
+      cSpy.setAttribute('cx', px);  cSpy.setAttribute('cy', spyY);   cSpy.style.opacity = 1;
+
+      // Format and position tooltip
+      const portPct = ((port.value - d.startCapital) / d.startCapital) * 100;
+      const spyPct  = ((spy.value  - d.startCapital) / d.startCapital) * 100;
+      const alphaPct = portPct - spyPct;
+      tipDate.textContent = port.date || '—';
+      tipPortV.textContent = `$${port.value.toLocaleString(undefined, {maximumFractionDigits:0})} (${portPct >= 0 ? '+' : ''}${portPct.toFixed(2)}%)`;
+      tipSpyV.textContent  = `$${spy.value.toLocaleString(undefined,  {maximumFractionDigits:0})} (${spyPct  >= 0 ? '+' : ''}${spyPct.toFixed(2)}%)`;
+      tipAlphaV.textContent = `${alphaPct >= 0 ? '+' : ''}${alphaPct.toFixed(2)} pp`;
+      tipAlphaV.className = 'ap-perf-tip-v ap-perf-tip-v--alpha ' + (alphaPct >= 0 ? 'bull' : 'bear');
+      // Position tooltip near cursor but clamp inside container
+      const container = svg.parentElement;
+      const cRect = container.getBoundingClientRect();
+      let leftPx = (px / d.W) * rect.width + 14;
+      const tipW = 160;
+      if (leftPx + tipW > cRect.width - 8) leftPx = (px / d.W) * rect.width - tipW - 14;
+      tip.style.left = `${Math.max(8, leftPx)}px`;
+      tip.style.top  = `8px`;
+      tip.style.opacity = 1;
+    };
+    const onLeave = () => {
+      cursor.style.opacity = 0;
+      cPort.style.opacity = 0;
+      cSpy.style.opacity = 0;
+      tip.style.opacity = 0;
+    };
+    svg.addEventListener('mousemove', onMove);
+    svg.addEventListener('mouseleave', onLeave);
+  }
+
+  // Friendly labels for the signal sources used in popups
+  const _AP_SIG_LABELS = {
+    insider: 'Insider buys', institutional: '13F flows', congress: 'Congress',
+    political: 'Political bets', activist: 'Activist 13D', edgar: 'EDGAR filings',
+    short_interest: 'Short squeeze', uoa: 'Unusual options', supply_chain: 'Supply chain',
+    social_velocity: 'Social velocity', prediction: 'Prediction model',
+    'chicanery:power_triangle':   '🕸️ Power Triangle',
+    'chicanery:spousal_conflict': '🕸️ Spousal Conflict',
+    'chicanery:revolving_door':   '🕸️ Revolving Door',
+    'chicanery:court_capture':    '🕸️ Court Capture',
+    'chicanery:fara_convergence': '🕸️ FARA Convergence',
+  };
+  const _AP_SIG_BLURBS = {
+    insider: 'Insiders (CFO, directors) bought their own stock — usually a confidence signal',
+    institutional: 'Hedge funds & asset managers filed 13F increases — smart money rotating in',
+    congress: 'A US Congress member disclosed a recent buy — political access trading',
+    political: 'Prediction markets & PAC money lean bullish on a related catalyst',
+    activist: 'A 13D filing — someone took >5% with intent to push change',
+    edgar: 'Fresh material filing on EDGAR (8-K, S-1) within the freshness window',
+    short_interest: 'Short interest spiked + price holding = potential squeeze setup',
+    uoa: 'Unusual options activity — heavy call volume relative to baseline',
+    supply_chain: 'Supplier or customer signaled accelerating demand',
+    social_velocity: 'Mention velocity on social/forums jumped above baseline',
+    prediction: 'Internal ML model scored this name as high-conviction',
+    chicanery: 'Cross-source compromise patterns: company lobbies committee × member trades stock × committee has upcoming action. Power Triangle, Spousal Conflict, Revolving Door, Court Capture, FARA Convergence. The edge isn\'t clairvoyance — it\'s being inside the room.',
+  };
+
+  // === BIG centered event popup — the dopamine machine ===
+  function _apBigEvent(cfg) {
+    // cfg = { kind: 'entry'|'win'|'loss', ticker, price, strategy, sources, pnl, returnPct, exitReason, daysHeld }
+    const layer = document.body;
+    const card = document.createElement('div');
+    card.className = `ap-bigevent ap-bigevent--${cfg.kind}`;
+    const sources = cfg.sources || [];
+    const combo = sources.length;
+    const comboLabel = combo >= 10 ? 'FULL STACK COMBO'
+                     : combo >= 8  ? 'SIGNAL STORM'
+                     : combo >= 5  ? `${combo}-SIGNAL COMBO`
+                     : null;
+    const sigChipsHtml = sources.slice(0, 8).map((s, i) =>
+      `<span class="ap-bigevent-chip" style="animation-delay:${(0.18 + i * 0.07).toFixed(2)}s">${(_AP_SIG_LABELS[s] || s).replace(/[<>&]/g,'')}</span>`
+    ).join('');
+
+    if (cfg.kind === 'entry') {
+      card.innerHTML = `
+        <div class="ap-bigevent-header">🎯 <span>INTEL LOCKED</span></div>
+        <div class="ap-bigevent-ticker">${(cfg.ticker || '').toString().replace(/[<>&]/g,'')}</div>
+        <div class="ap-bigevent-sub">Buy @ <strong>$${(cfg.price || 0).toFixed(2)}</strong> · ${(cfg.strategy || '').toString().replace(/[<>&]/g,'')}</div>
+        <div class="ap-bigevent-chips">${sigChipsHtml}</div>
+        ${comboLabel ? `<div class="ap-bigevent-combo">⚡ ${comboLabel}</div>` : ''}
+      `;
+    } else if (cfg.kind === 'win') {
+      const pnlAbs = Math.abs(cfg.pnl || 0);
+      const days = cfg.daysHeld ? ` in ${cfg.daysHeld} day${cfg.daysHeld > 1 ? 's' : ''}` : '';
+      const credit = sources.length
+        ? `${(_AP_SIG_LABELS[sources[0]] || sources[0])}${sources[1] ? ' + ' + (_AP_SIG_LABELS[sources[1]] || sources[1]) : ''} paid off`
+        : 'Signal converged';
+      card.innerHTML = `
+        <div class="ap-bigevent-header">💰 <span>WIN</span></div>
+        <div class="ap-bigevent-num">+$${pnlAbs.toFixed(0)}</div>
+        <div class="ap-bigevent-sub"><strong>${(cfg.ticker || '').toString().replace(/[<>&]/g,'')}</strong> · ${(cfg.returnPct || 0) >= 0 ? '+' : ''}${(cfg.returnPct || 0).toFixed(2)}%${days}</div>
+        <div class="ap-bigevent-credit">${credit.replace(/[<>&]/g,'')}</div>
+      `;
+      _apFlashScreen('rgba(34,197,94,0.18)');
+      _apSpawnConfetti();
+    } else if (cfg.kind === 'loss') {
+      const pnlAbs = Math.abs(cfg.pnl || 0);
+      const reasonNice = ({ stop: 'Stop-loss hit', target: 'Target', max_hold: 'Max-hold reached', 'max-hold': 'Max-hold reached' }[cfg.exitReason] || (cfg.exitReason || 'Closed'));
+      card.innerHTML = `
+        <div class="ap-bigevent-header">⛔ <span>STOPPED</span></div>
+        <div class="ap-bigevent-num ap-bigevent-num--bear">−$${pnlAbs.toFixed(0)}</div>
+        <div class="ap-bigevent-sub"><strong>${(cfg.ticker || '').toString().replace(/[<>&]/g,'')}</strong> · ${(cfg.returnPct || 0).toFixed(2)}%</div>
+        <div class="ap-bigevent-credit">${reasonNice.replace(/[<>&]/g,'')}</div>
+      `;
+      _apFlashScreen('rgba(220,38,38,0.10)');
+    }
+    layer.appendChild(card);
+    setTimeout(() => card.classList.add('ap-bigevent--out'), cfg.kind === 'win' ? 3600 : 3200);
+    setTimeout(() => card.remove(), cfg.kind === 'win' ? 4200 : 3800);
+  }
+
+  function _apFlashScreen(color) {
+    const flash = document.createElement('div');
+    flash.className = 'ap-screen-flash';
+    flash.style.background = color;
+    document.body.appendChild(flash);
+    setTimeout(() => flash.classList.add('ap-screen-flash--out'), 80);
+    setTimeout(() => flash.remove(), 720);
+  }
+
+  // === Achievement system ===
+  const _AP_ACHIEVEMENTS = [
+    { id: 'first-win',   icon: '🩸', label: 'First Blood',           desc: 'Closed your first winning trade' },
+    { id: 'streak-5',    icon: '🔥', label: 'Five In A Row',         desc: 'Won 5 trades in a row' },
+    { id: 'streak-10',   icon: '🔥', label: 'Hot Hand',              desc: '10 wins in a row' },
+    { id: 'streak-25',   icon: '🌋', label: 'On Fire',               desc: '25 wins in a row' },
+    { id: 'streak-50',   icon: '💎', label: 'Untouchable',           desc: '50 wins in a row' },
+    { id: 'profit-100',  icon: '💵', label: 'First Hundred',         desc: '$100 cumulative profit' },
+    { id: 'profit-500',  icon: '💰', label: 'Halfway to a Grand',    desc: '$500 cumulative profit' },
+    { id: 'profit-1000', icon: '🏆', label: 'Grand Master',          desc: '$1,000 cumulative profit' },
+    { id: 'profit-5000', icon: '👑', label: 'High Roller',           desc: '$5,000 cumulative profit' },
+    { id: 'all-signals', icon: '🧬', label: 'Polyglot',              desc: 'Traded on all 11 signal types' },
+    { id: 'combo-5',     icon: '⚡', label: 'Combo Kid',              desc: '5-signal convergence on one trade' },
+    { id: 'combo-8',     icon: '🌀', label: 'Signal Storm',          desc: '8-signal convergence' },
+    { id: 'combo-10',    icon: '🎆', label: 'Full Stack',            desc: '10-signal convergence' },
+    { id: 'beat-spy',    icon: '📈', label: 'Beating The Market',    desc: 'Crossed +1pp alpha vs SPY' },
+    { id: 'no-dd',       icon: '🧘', label: 'Iron Stomach',          desc: 'Max drawdown stayed under 1%' },
+  ];
+  function _apCheckAchievements(trades, alphaPp, maxDD) {
+    let stored = [];
+    try { stored = JSON.parse(localStorage.getItem('apAchievements') || '[]'); } catch (e) {}
+    const unlocked = new Set(stored);
+    const isInit = localStorage.getItem('apAchievementsInit') === '1';
+    const closed = trades.filter(t => t.kind === 'closed');
+    const wins = closed.filter(t => (t.pnl || 0) > 0);
+    const totalProfit = closed.reduce((s, t) => s + (t.pnl || 0), 0);
+    const sorted = [...closed].sort((a, b) => (b.exitDate || '').localeCompare(a.exitDate || ''));
+    let streak = 0;
+    for (const t of sorted) { if ((t.pnl || 0) > 0) streak++; else break; }
+    const sigSet = new Set();
+    closed.forEach(t => (t.sources || []).forEach(s => sigSet.add(s)));
+    const maxCombo = closed.reduce((m, t) => Math.max(m, (t.sources || []).length), 0);
+
+    const conditions = {
+      'first-win':   wins.length >= 1,
+      'streak-5':    streak >= 5,
+      'streak-10':   streak >= 10,
+      'streak-25':   streak >= 25,
+      'streak-50':   streak >= 50,
+      'profit-100':  totalProfit >= 100,
+      'profit-500':  totalProfit >= 500,
+      'profit-1000': totalProfit >= 1000,
+      'profit-5000': totalProfit >= 5000,
+      'all-signals': sigSet.size >= 11,
+      'combo-5':     maxCombo >= 5,
+      'combo-8':     maxCombo >= 8,
+      'combo-10':    maxCombo >= 10,
+      'beat-spy':    alphaPp >= 1,
+      'no-dd':       closed.length >= 20 && maxDD > -1,
+    };
+
+    const newly = [];
+    _AP_ACHIEVEMENTS.forEach(a => {
+      if (conditions[a.id] && !unlocked.has(a.id)) {
+        unlocked.add(a.id);
+        if (isInit) newly.push(a);  // only celebrate on subsequent runs
+      }
+    });
+    try {
+      localStorage.setItem('apAchievements', JSON.stringify([...unlocked]));
+      localStorage.setItem('apAchievementsInit', '1');
+    } catch (e) {}
+    // On the very first load, fire the rarest already-earned achievement as a "here's where you stand" reveal
+    if (!isInit) {
+      const rarestEarned = _AP_ACHIEVEMENTS.slice().reverse().find(a => conditions[a.id]);
+      if (rarestEarned) setTimeout(() => _apFireAchievement(rarestEarned), 1500);
+    }
+    newly.forEach((a, i) => setTimeout(() => _apFireAchievement(a), 1500 + i * 1300));
+  }
+
+  function _apFireAchievement(a) {
+    const card = document.createElement('div');
+    card.className = 'ap-achievement';
+    card.innerHTML = `
+      <div class="ap-achievement-ribbon">ACHIEVEMENT UNLOCKED</div>
+      <div class="ap-achievement-body">
+        <div class="ap-achievement-icon">${a.icon}</div>
+        <div class="ap-achievement-text">
+          <div class="ap-achievement-label">${a.label.replace(/[<>&]/g,'')}</div>
+          <div class="ap-achievement-desc">${a.desc.replace(/[<>&]/g,'')}</div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(card);
+    setTimeout(() => card.classList.add('ap-achievement--out'), 4400);
+    setTimeout(() => card.remove(), 5000);
+  }
+
+  function _apTradeFlash(t) {
+    // EQ surge: amplify the equalizer bars briefly so the engine "reacts" to the event
+    const eq = document.querySelector('.ap-eqbars');
+    if (eq) {
+      eq.classList.add('ap-eqbars--surge');
+      setTimeout(() => eq.classList.remove('ap-eqbars--surge'), 1400);
+    }
+    // Route to the big centered popup based on what kind of event this is
+    if (t.kind === 'open') {
+      _apBigEvent({
+        kind: 'entry',
+        ticker: t.ticker,
+        price: t.entryPrice,
+        strategy: (t.regimeName || t.regimeId || '').replace('Smart-money convergence','Smart-money').replace('Ultra-fresh signals','Ultra-fresh').replace('Activist 13D filing','Activist 13D').replace('Forensic anomaly only','Anomaly').replace('Mid-cap only convergence','Mid-cap'),
+        sources: t.sources || [],
+      });
+      return;
+    }
+    if (t.kind === 'closed') {
+      const isWin = (t.pnl || 0) > 0;
+      _apBigEvent({
+        kind: isWin ? 'win' : 'loss',
+        ticker: t.ticker,
+        pnl: t.pnl,
+        returnPct: t.returnPct,
+        sources: t.sources || [],
+        exitReason: t.exitReason,
+        daysHeld: t.daysHeld,
+      });
+      return;
+    }
+    // Fallback to the original corner toast
+    let stack = document.getElementById('rr-toast-stack');
+    if (!stack) {
+      stack = document.createElement('div');
+      stack.id = 'rr-toast-stack';
+      stack.className = 'ap-toast-stack';
+      document.body.appendChild(stack);
+    }
+    const isBuy = t.kind === 'open';
+    const action = isBuy ? 'BOUGHT' : 'SOLD';
+    const price = isBuy ? (t.entryPrice || 0) : (t.exitPrice || 0);
+    const tone = isBuy ? 'buy' : ((t.pnl || 0) >= 0 ? 'win' : 'lose');
+    const icon = isBuy ? '🟢' : ((t.pnl || 0) >= 0 ? '💰' : '🔴');
+    const why = isBuy
+      ? ((t.sources || []).slice(0, 3).join(' + ') || 'manual')
+      : (`${(t.pnl || 0) >= 0 ? '+' : '−'}$${Math.abs(t.pnl || 0).toFixed(0)} · ${(t.exitReason || 'closed').replace('_', ' ')}`);
+    const strat = (t.regimeName || t.regimeId || '').replace('Smart-money convergence','SMC').replace('Ultra-fresh signals','Ultra').replace('Activist 13D filing','13D').replace('Forensic anomaly only','AE').replace('Mid-cap only convergence','Mid');
+    const el = document.createElement('div');
+    el.className = `ap-toast ap-toast--${tone}`;
+    el.innerHTML = `
+      <div class="ap-toast-icon">${icon}</div>
+      <div class="ap-toast-body">
+        <div class="ap-toast-h"><strong>${action}</strong> ${(t.ticker || '').toString().replace(/[<>&]/g,'')} <span class="ap-toast-strat">${strat.replace(/[<>&]/g,'')}</span></div>
+        <div class="ap-toast-px">$${price.toFixed(2)}</div>
+        <div class="ap-toast-why">${why.toString().replace(/[<>&]/g,'')}</div>
+      </div>
+    `;
+    stack.appendChild(el);
+    setTimeout(() => {
+      el.classList.add('ap-toast--out');
+      setTimeout(() => el.remove(), 380);
+    }, 5500);
+  }
 
   // =============================================
   // UNIVERSAL DEPTH MODAL — opened by any [data-explain] element.
@@ -9969,6 +11896,32 @@ updateDataStatus(dataMode);
     if (btn && btn.click) btn.click();
   }
 
+  // Relocate the retired equity-execution sections out of the Intelligence view
+  // and into the dedicated "Equity (Paused)" tab. The sections keep their IDs, so
+  // their render functions (renderRegimeRunner, renderSniperBoard, etc.) keep
+  // populating them by ID regardless of which view they now live in. Idempotent.
+  function _buildEquityTab() {
+    const target = document.getElementById('view-equity');
+    if (!target) return;
+    // Direct-child equity sections (these sit before the collapsible wrapper).
+    const ids = [
+      'regime-runner-section',        // autopilot hero (fleet status + signal-usage constellation)
+      'pnl-ribbon',                   // equity P&L ribbon
+      'auto-trader-section',          // auto-trader queue
+      'paper-portfolio-section',      // equity paper book
+      'performance-analysis-section', // equity performance
+    ];
+    ids.forEach(id => {
+      const el = document.getElementById(id);
+      if (el && el.parentElement !== target) target.appendChild(el);
+    });
+    // The "Manual book + research panels" collapsible wraps the Sniper Board +
+    // holdings/perf/attribution/regime-lab/alpha-read sections. Move the whole
+    // wrapper so it isn't left orphaned (empty) in the Intelligence view.
+    const manual = document.querySelector('#view-equity .manual-collapse, .view-intelligence .manual-collapse, .manual-collapse');
+    if (manual && manual.parentElement !== target) target.appendChild(manual);
+  }
+
   function setupEventListeners() {
     // Apply any incoming hash before view buttons are wired up below
     // (the click handler also gets attached, so future hash changes work too).
@@ -9985,12 +11938,18 @@ updateDataStatus(dataMode);
         document.getElementById('view-terminal').style.display    = currentView === 'terminal' ? '' : 'none';
         document.getElementById('view-alpha-edge').style.display  = currentView === 'alpha-edge' ? '' : 'none';
         document.getElementById('view-backtest').style.display    = currentView === 'backtest' ? '' : 'none';
+        const veq = document.getElementById('view-equity');
+        if (veq) veq.style.display = currentView === 'equity' ? '' : 'none';
         if (currentView === 'terminal') renderTimelineChart();
         if (currentView === 'alpha-edge') renderAlphaEdge();
         if (currentView === 'backtest') renderBacktestView();
         if (currentView === 'holdings') fetchHoldingsMonitor();
+        if (currentView === 'equity') { try { fetchRegimeRunner(); } catch (_) {} }
       });
     });
+    // Relocate the retired equity-execution sections into the Equity (Paused) tab.
+    _buildEquityTab();
+    setTimeout(_buildEquityTab, 1500);  // backstop in case a late layout pass re-touches the DOM
 
     // Compact Holdings shortcut in Intelligence view
     const compactGoto = document.getElementById('holdings-compact-goto');
@@ -10517,6 +12476,16 @@ updateDataStatus(dataMode);
     mergerArbSummary: null,
     cot: [],
     cotConfluences: [],
+    // Prediction-market desks (A/B/C)
+    pmStructuralArb: [],
+    pmStructuralMeta: null,
+    pmDisagreements: [],
+    pmLeadlagIdeas: [],
+    pmLeadlagStudy: null,
+    pmLeadlagMeta: null,
+    pmBooks: [],
+    pmBooksAggregate: null,
+    pmBacktest: null,
   };
   let alphaEdgeLoaded = false;
 
@@ -10604,6 +12573,36 @@ updateDataStatus(dataMode);
       }
       if (confResult.status === 'fulfilled' && confResult.value) {
         alphaEdgeData.cotConfluences = confResult.value.confluences || [];
+      }
+
+      // Prediction-market desks (A/B/C) — fetched together, independent of the above.
+      try {
+        const [structResult, disagreeResult, leadlagResult, pmBooksResult, btResult] = await Promise.allSettled([
+          fetchJSON(`${CGI_BIN}/api.py/pm/structural-arb?limit=80`),
+          fetchJSON(`${CGI_BIN}/api.py/pm/merger-disagreement`),
+          fetchJSON(`${CGI_BIN}/api.py/pm/leadlag`),
+          fetchJSON(`${CGI_BIN}/api.py/pm/books/status-all`),
+          fetchJSON(`${CGI_BIN}/api.py/pm/backtest`),
+        ]);
+        if (btResult.status === 'fulfilled' && btResult.value) alphaEdgeData.pmBacktest = btResult.value;
+        if (structResult.status === 'fulfilled' && structResult.value) {
+          alphaEdgeData.pmStructuralArb = structResult.value.arbs || [];
+          alphaEdgeData.pmStructuralMeta = structResult.value.meta || null;
+        }
+        if (disagreeResult.status === 'fulfilled' && disagreeResult.value) {
+          alphaEdgeData.pmDisagreements = disagreeResult.value.disagreements || [];
+        }
+        if (leadlagResult.status === 'fulfilled' && leadlagResult.value) {
+          alphaEdgeData.pmLeadlagIdeas = leadlagResult.value.ideas || [];
+          alphaEdgeData.pmLeadlagStudy = leadlagResult.value.study || null;
+          alphaEdgeData.pmLeadlagMeta = leadlagResult.value.meta || null;
+        }
+        if (pmBooksResult.status === 'fulfilled' && pmBooksResult.value) {
+          alphaEdgeData.pmBooks = pmBooksResult.value.books || [];
+          alphaEdgeData.pmBooksAggregate = pmBooksResult.value.aggregate || null;
+        }
+      } catch (e) {
+        console.warn('PM desks load failed:', e);
       }
 
       alphaEdgeLoaded = true;
@@ -10867,6 +12866,11 @@ updateDataStatus(dataMode);
     normalizeAlphaEdgeData();
 
     try { renderPmExpressions(); } catch (e) { console.warn('Alpha Edge: PM expressions render failed', e); }
+    try { renderPmBooksScoreboard(); } catch (e) { console.warn('Alpha Edge: PM books render failed', e); }
+    try { renderPmLeadlag(); } catch (e) { console.warn('Alpha Edge: PM lead-lag render failed', e); }
+    try { renderPmDisagreement(); } catch (e) { console.warn('Alpha Edge: PM disagreement render failed', e); }
+    try { renderPmStructuralArb(); } catch (e) { console.warn('Alpha Edge: PM structural render failed', e); }
+    try { renderPmBacktest(); } catch (e) { console.warn('Alpha Edge: PM backtest render failed', e); }
     try { renderCommoditiesCot(); } catch (e) { console.warn('Alpha Edge: COT render failed', e); }
     try { renderMergerArb(); } catch (e) { console.warn('Alpha Edge: merger arb render failed', e); }
     try { renderAlphaSignalsFeed(); } catch (e) { console.warn('Alpha Edge: signals feed render failed', e); }
@@ -10954,6 +12958,246 @@ updateDataStatus(dataMode);
         <div class="pm-expr-contracts">${contracts}</div>
       </div>`;
     }).join('');
+  }
+
+  // =============================================================
+  // PREDICTION-MARKET DESKS (A / B / C)
+  // =============================================================
+  function renderPmBooksScoreboard() {
+    const el = document.getElementById('pmbooks-scoreboard');
+    if (!el) return;
+    const books = alphaEdgeData.pmBooks || [];
+    const agg = alphaEdgeData.pmBooksAggregate;
+    if (!books.length) {
+      el.innerHTML = '<div class="pm-loading">No PM books yet. They initialize at $10k on the first scheduler cycle.</div>';
+      return;
+    }
+    const fmt = (n) => (n||0).toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2});
+    const card = (b) => {
+      const bk = b.book || {};
+      const ret = bk.totalReturnPct || 0;
+      const cls = ret > 0 ? 'pos' : ret < 0 ? 'neg' : '';
+      const halted = b.halt ? `<span class="pm-halt-badge" title="${escapeHtml(b.halt.reason||'halted')}">HALTED</span>` : '';
+      return `<div class="pm-book-chip ${cls}">
+        <div class="pm-book-chip-head"><span class="pm-book-chip-name">${escapeHtml(b.label||b.bookId||'')}</span>${halted}</div>
+        <div class="pm-book-chip-eq">$${fmt(bk.totalEquity)}</div>
+        <div class="pm-book-chip-ret ${cls}">${ret>0?'+':''}${ret.toFixed(2)}%</div>
+        <div class="pm-book-chip-stats">${bk.openPositions||0} open · ${bk.closedTrades||0} closed · ${bk.winRate!=null?bk.winRate.toFixed(0)+'% win':'—'}</div>
+      </div>`;
+    };
+    let aggHtml = '';
+    if (agg) {
+      const ar = agg.totalReturnPct || 0;
+      const acl = ar > 0 ? 'pos' : ar < 0 ? 'neg' : '';
+      aggHtml = `<div class="pm-book-chip agg ${acl}">
+        <div class="pm-book-chip-head"><span class="pm-book-chip-name">Combined</span></div>
+        <div class="pm-book-chip-eq">$${fmt(agg.totalEquity)}</div>
+        <div class="pm-book-chip-ret ${acl}">${ar>0?'+':''}${ar.toFixed(2)}%</div>
+        <div class="pm-book-chip-stats">${agg.books||0} books · $${(agg.capital||0).toLocaleString()} deployed</div>
+      </div>`;
+    }
+    el.innerHTML = books.map(card).join('') + aggHtml;
+  }
+
+  function renderPmLeadlag() {
+    const studyEl = document.getElementById('pm-leadlag-study');
+    const grid = document.getElementById('pm-leadlag-grid');
+    if (!grid) return;
+    const ideas = alphaEdgeData.pmLeadlagIdeas || [];
+    const study = alphaEdgeData.pmLeadlagStudy;
+    const meta = alphaEdgeData.pmLeadlagMeta;
+    if (studyEl) {
+      if (study && study.ready && study.horizons) {
+        const h = study.horizons;
+        const cell = (k) => (h[k] && h[k].avgDriftPp != null)
+          ? `<span class="pm-ll-stat"><span class="pm-ll-stat-k">${k}</span> <strong class="${h[k].avgDriftPp>=0?'pos':'neg'}">${h[k].avgDriftPp>=0?'+':''}${h[k].avgDriftPp}pp</strong> <span class="muted">${h[k].hitRate!=null?h[k].hitRate+'% up · n='+h[k].n:''}</span></span>`
+          : `<span class="pm-ll-stat"><span class="pm-ll-stat-k">${k}</span> <span class="muted">n/a</span></span>`;
+        studyEl.innerHTML = `<div class="pm-ll-study-title">Lead-lag study · forward PM drift after strong (score ≥ 8) signal days · ${study.strongSignalDays||0} signal days</div>
+          <div class="pm-ll-study-row">${cell('1d')}${cell('3d')}${cell('7d')}</div>`;
+      } else {
+        studyEl.innerHTML = `<div class="pm-ll-study-building">${escapeHtml((study&&study.note)||'Building probability history…')}</div>`;
+      }
+    }
+    if (!ideas.length) {
+      grid.innerHTML = '<div class="pm-loading">No lead-lag ideas yet. These surface when convergence signals map to live PM contracts.</div>';
+      return;
+    }
+    const actCount = (meta && meta.actionable_count) || 0;
+    const minEdge = (meta && meta.min_edge_pp) || 8;
+    grid.innerHTML = `<div class="pm-ll-meta">${ideas.length} ideas · ${actCount} actionable (edge ≥ ${minEdge}pp, auto-traded by pm-leadlag)</div>` +
+      ideas.slice(0,20).map(i => {
+        const edge = i.edge_pp || 0;
+        const actCls = edge >= minEdge ? 'pm-ll-act' : '';
+        const ecls = edge > 0 ? 'pos' : 'neg';
+        const sp = ((i.signal_implied_prob||0)*100).toFixed(0);
+        const pm = ((i.pm_implied_prob||0)*100).toFixed(0);
+        const plat = (i.platform||'').toLowerCase().includes('kalshi') ? 'kalshi' : 'poly';
+        return `<div class="pm-ll-row ${actCls}">
+          <span class="pm-expr-platform ${plat}">${(i.platform||'').toUpperCase()}</span>
+          <span class="pm-ll-q" title="${escapeHtml(i.question||'')}">${escapeHtml((i.question||'').slice(0,80))}${(i.question||'').length>80?'…':''}</span>
+          <span class="pm-ll-probs">sig <strong>${sp}%</strong> vs mkt <strong>${pm}%</strong></span>
+          <span class="pm-ll-side">${i.target_side||'YES'} @ ${((+i.target_price)||0).toFixed(2)}</span>
+          <span class="pm-ll-edge ${ecls}">${edge>0?'+':''}${edge.toFixed(1)}pp</span>
+        </div>`;
+      }).join('');
+  }
+
+  function renderPmDisagreement() {
+    const grid = document.getElementById('pm-disagree-grid');
+    if (!grid) return;
+    const ds = alphaEdgeData.pmDisagreements || [];
+    if (!ds.length) {
+      grid.innerHTML = '<div class="pm-loading">No pending deals with a PM contract to compare.</div>';
+      return;
+    }
+    const probCell = (label, v) => `<div class="pm-dis-prob"><div class="pm-dis-prob-l">${label}</div><div class="pm-dis-prob-v">${v!=null?(v*100).toFixed(0)+'%':'—'}</div></div>`;
+    grid.innerHTML = ds.map(d => {
+      const gap = d.gap_pp || 0;
+      const gcl = gap >= 10 ? 'edge-strong' : gap >= 6 ? 'edge-mod' : 'edge-weak';
+      const exprs = (d.expression_options||[]).slice(0,4).map(o =>
+        `<span class="pm-dis-expr" title="${escapeHtml(o.notes||'')}">${escapeHtml(o.venue||'')}</span>`).join('');
+      return `<div class="pm-dis-card ${gcl}">
+        <div class="pm-dis-head">
+          <span class="pm-dis-deal">${escapeHtml(d.deal_id||'')} <span class="muted">${escapeHtml(d.target||'')}${d.acquirer?' / '+escapeHtml(d.acquirer):''}</span></span>
+          <span class="pm-dis-gap">${gap.toFixed(1)}pp gap</span>
+        </div>
+        <div class="pm-dis-probs">
+          ${probCell('Equity-implied', d.equity_implied)}
+          ${probCell('PM price', d.pm_implied)}
+          ${probCell('Our view', d.our_view)}
+          <div class="pm-dis-cheap ${d.cheap_side==='YES'?'buy':'sell'}">Buy ${d.cheap_side||'—'}</div>
+        </div>
+        <div class="pm-dis-note">${escapeHtml(d.cheap_note||'')}</div>
+        ${exprs?`<div class="pm-dis-exprs">${exprs}</div>`:''}
+        ${d.pm_question?`<div class="pm-dis-q muted">${escapeHtml(d.pm_question)}</div>`:''}
+      </div>`;
+    }).join('');
+  }
+
+  function renderPmStructuralArb() {
+    const metaEl = document.getElementById('pm-structural-meta');
+    const grid = document.getElementById('pm-structural-grid');
+    if (!grid) return;
+    const arbs = alphaEdgeData.pmStructuralArb || [];
+    const meta = alphaEdgeData.pmStructuralMeta;
+    if (metaEl) {
+      if (meta && meta.live === false) metaEl.innerHTML = escapeHtml(meta.note||'No live data.');
+      else if (meta) metaEl.innerHTML = `${arbs.length} candidate mispricing${arbs.length===1?'':'s'} · ${meta.events_scanned||0} live events scanned · ${escapeHtml(meta.note||'')}`;
+      else metaEl.innerHTML = '';
+    }
+    if (!arbs.length) {
+      const note = (meta && meta.live === false)
+        ? escapeHtml(meta.note || 'No live Polymarket data available.')
+        : 'No structural mispricings clearing the haircut right now.';
+      grid.innerHTML = `<div class="pm-loading">${note}</div>`;
+      return;
+    }
+    const typeLabel = { 'dutch-book-under':'Dutch book', 'dutch-book-over':'Dutch book', 'monotonicity':'Dominated order', 'duplicate':'Duplicate' };
+    grid.innerHTML = arbs.map(a => {
+      const net = a.net_edge != null ? (a.net_edge*100).toFixed(1) : '—';
+      const gross = a.gross_edge != null ? (a.gross_edge*100).toFixed(1) : '—';
+      const legs = (a.legs||[]).slice(0,6).map(l => `<span class="pm-struct-leg" title="${escapeHtml(l.q||'')}">${escapeHtml((l.q||'').slice(0,40))}${(l.q||'').length>40?'…':''} <strong>${((+l.yes)||0).toFixed(2)}</strong></span>`).join('');
+      return `<div class="pm-struct-row">
+        <div class="pm-struct-top">
+          <span class="pm-struct-type t-${a.type}">${typeLabel[a.type]||a.type}</span>
+          <span class="pm-struct-event" title="${escapeHtml(a.event||'')}">${escapeHtml((a.event||'').slice(0,90))}</span>
+          <span class="pm-struct-edge ${(a.net_edge||0)>0?'pos':'neg'}">${net}¢ net <span class="muted">(${gross}¢ gross)</span></span>
+        </div>
+        ${a.detail?`<div class="pm-struct-detail">${escapeHtml(a.detail)}</div>`:''}
+        ${a.sum_yes!=null?`<div class="pm-struct-detail">${a.n_outcomes} legs · Yes basket sums to $${(+a.sum_yes).toFixed(2)}</div>`:''}
+        ${legs?`<div class="pm-struct-legs">${legs}</div>`:''}
+        <div class="pm-struct-action">▸ ${escapeHtml(a.action||'')}</div>
+        <div class="pm-struct-caveat">⚠ ${escapeHtml(a.caveat||'')}</div>
+      </div>`;
+    }).join('');
+  }
+
+  // =============================================================
+  // PM STRATEGY BACKTEST
+  // =============================================================
+  async function runPmBacktest() {
+    const btn = document.getElementById('pm-bt-run');
+    const status = document.getElementById('pm-bt-status');
+    if (btn) { btn.disabled = true; btn.textContent = 'Running...'; }
+    if (status) status.textContent = 'Replaying historical Polymarket prices (1 to 2 minutes)...';
+    try {
+      const res = await fetchJSON(`${CGI_BIN}/api.py/pm/backtest?refresh=1`, { timeoutMs: 240000 });
+      if (res) alphaEdgeData.pmBacktest = res;
+    } catch (e) {
+      if (status) status.textContent = 'Backtest failed: ' + (e?.message || e);
+    }
+    if (btn) { btn.disabled = false; btn.textContent = 'Re-run Backtest'; }
+    renderPmBacktest();
+  }
+
+  function renderPmBacktest() {
+    const grid = document.getElementById('pm-bt-grid');
+    const status = document.getElementById('pm-bt-status');
+    const btn = document.getElementById('pm-bt-run');
+    if (btn && !btn._wired) { btn._wired = true; btn.onclick = runPmBacktest; }
+    if (!grid) return;
+    const bt = alphaEdgeData.pmBacktest;
+    if (!bt || bt.notRun) {
+      grid.innerHTML = `<div class="pm-loading">${escapeHtml((bt && bt.note) || 'Backtest not run yet. Click Run Backtest (takes 1 to 2 minutes the first time).')}</div>`;
+      return;
+    }
+    if (status) status.textContent = bt.generatedAt ? `Last run ${new Date(bt.generatedAt).toLocaleString()}${bt.cached ? ' (cached)' : ''}` : '';
+    if (btn && btn.textContent === 'Run Backtest') btn.textContent = 'Re-run Backtest';
+
+    const pp = (v) => v == null ? '—' : `${v >= 0 ? '+' : ''}${v}pp`;
+    const verdict = (ok, txt) => `<span class="pm-bt-verdict ${ok ? 'ok' : 'no'}">${txt}</span>`;
+
+    // Desk C — lead-lag
+    const ll = bt.leadlag || {};
+    let cBlock = '';
+    if (ll.feasible && ll.horizons) {
+      const rows = Object.entries(ll.horizons).filter(([k, v]) => v && v.n).map(([k, v]) =>
+        `<tr><td>${k}</td><td class="${v.edgePp >= 0 ? 'pos' : 'neg'}">${pp(v.edgePp)}</td><td>${pp(v.signalDriftPp)}</td><td>${pp(v.baselineDriftPp)}</td><td>${v.hitRate}%</td><td>${v.n}</td></tr>`).join('');
+      cBlock = `<table class="pm-bt-table"><thead><tr><th>Horizon</th><th>Edge vs base</th><th>Signal drift</th><th>Baseline</th><th>Hit</th><th>n</th></tr></thead><tbody>${rows}</tbody></table>`;
+    } else {
+      const cov = (ll.coverage || []).filter(c => c.signalDays || c.contractMatches);
+      const covRows = cov.map(c =>
+        `<tr><td>${c.theme}</td><td class="${c.signalDays ? 'pos' : 'muted'}">${c.signalDays}</td><td class="${c.contractMatches ? 'pos' : 'muted'}">${c.contractMatches}</td><td>${c.tested ? 'yes' : '—'}</td></tr>`).join('');
+      cBlock = `<table class="pm-bt-table"><thead><tr><th>Theme</th><th>Signal days</th><th>PM contracts</th><th>Tested</th></tr></thead><tbody>${covRows}</tbody></table>`;
+    }
+    const cs = ll.coverageSummary;
+
+    // Desk A — structural persistence
+    const st = bt.structural || {};
+    let aBlock = '';
+    if (st.feasible) {
+      const ev = (st.perEvent || []).slice(0, 6).map(e =>
+        `<tr><td title="${escapeHtml(e.event || '')}">${escapeHtml((e.event || '').slice(0, 46))}</td><td>${e.mispricedPct}%</td><td>${e.avgEpisodeDays ?? '—'}d</td></tr>`).join('');
+      aBlock = `<div class="pm-bt-stats">
+          <span><b>${st.mispricedDayPct}%</b> of days had a tradable edge</span>
+          <span><b>${st.avgEpisodeDays ?? '—'}d</b> avg episode (max ${st.maxEpisodeDays}d)</span>
+          <span class="muted">${st.eventsTested} events, ${st.daysObserved} day-obs</span>
+        </div>
+        <table class="pm-bt-table"><thead><tr><th>Event</th><th>Mispriced days</th><th>Avg episode</th></tr></thead><tbody>${ev}</tbody></table>`;
+    } else {
+      aBlock = `<div class="pm-loading">${escapeHtml(st.note || 'Not feasible.')}</div>`;
+    }
+
+    // Desk B — merger arb feasibility
+    const mb = bt.mergerarb || {};
+
+    grid.innerHTML = `
+      <div class="pm-bt-desk">
+        <div class="pm-bt-desk-head"><span class="pm-desk-tag">C</span> Signal Lead-Lag ${verdict(ll.feasible, ll.feasible ? 'measured' : 'not testable')}</div>
+        ${cs ? `<div class="pm-bt-sub muted">${cs.themesWithSignals} themes have signals · ${cs.themesWithContracts} have a liquid PM contract · <b class="${cs.themesWithBoth ? 'pos' : 'neg'}">${cs.themesWithBoth} have both</b></div>` : ''}
+        ${cBlock}
+        <div class="pm-bt-note">${escapeHtml(ll.note || '')}</div>
+      </div>
+      <div class="pm-bt-desk">
+        <div class="pm-bt-desk-head"><span class="pm-desk-tag">A</span> Structural Persistence ${verdict(st.feasible, st.feasible ? 'measured' : 'not testable')}</div>
+        ${aBlock}
+        <div class="pm-bt-note">${escapeHtml(st.note || '')}</div>
+      </div>
+      <div class="pm-bt-desk">
+        <div class="pm-bt-desk-head"><span class="pm-desk-tag">B</span> Merger Arb ${verdict(mb.feasible, mb.feasible ? 'measured' : 'insufficient data')}</div>
+        <div class="pm-bt-sub muted">Resolved acquisition markets found: <b>${mb.resolvedMarketsFound ?? 0}</b></div>
+        <div class="pm-bt-note">${escapeHtml(mb.note || '')}</div>
+      </div>`;
   }
 
   // =============================================================

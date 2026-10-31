@@ -1,0 +1,1145 @@
+{
+  "regimes": [
+    {
+      "id": "smart-money-convergence",
+      "name": "Smart-money convergence",
+      "hypothesis": "Multi-source insider/political/activist agreement = alpha",
+      "entry": {
+        "minSources": 2,
+        "minScore": 8.0,
+        "maxAgeDays": 7,
+        "requireDirectionAgreement": true
+      },
+      "universe": {
+        "capTiers": [
+          "mid",
+          "small",
+          "large",
+          "mega"
+        ],
+        "minScoreByCapTier": {
+          "mega": 8.5,
+          "large": 7.5,
+          "mid": 7.0,
+          "small": 7.0
+        },
+        "excludeOTC": true
+      },
+      "sizing": {
+        "method": "tier",
+        "sizes": {
+          "CONV-3": 2.5,
+          "CONV-2": 1.5,
+          "FORENSIC": 0.75
+        }
+      },
+      "exit": {
+        "stopMethod": "ATR",
+        "atrMult": 2.0,
+        "takeProfitPct": 35,
+        "maxHoldDays": 45,
+        "exitOnDirectionFlip": true
+      },
+      "risk": {
+        "maxOpenPositions": 12,
+        "maxPctPerPosition": 5,
+        "maxPctPerSector": 25,
+        "minCashBuffer": 10
+      },
+      "dataSupported": true,
+      "auditEvidence": {
+        "baselineAvgAlpha": 7.02,
+        "auditedAvgAlpha": 11.3,
+        "delta": 4.28,
+        "n": 12,
+        "changes": [
+          {
+            "param": "entry.minScore",
+            "from": 7.5,
+            "to": 8.0
+          },
+          {
+            "param": "entry.minSources",
+            "from": 3,
+            "to": 2
+          }
+        ]
+      },
+      "validationStatus": "validated",
+      "tradingMode": "live",
+      "validationNote": "Edge holds up out-of-sample in walk-forward validation. Cleared for live trading.",
+      "walkForward": {
+        "splitDate": "2026-04-15",
+        "inSampleAlpha": 6.2,
+        "outOfSampleAlpha": 3.02,
+        "retentionPct": 49.0,
+        "oosN": 12,
+        "verdict": "holds_up"
+      },
+      "expectedAlpha": {
+        "n": 12,
+        "rawMean": -0.27,
+        "shrunkMean": -0.19,
+        "sd": 18.08,
+        "se": 5.22,
+        "ci90Lo": -9.65,
+        "ci90Hi": 9.1,
+        "ciHalfWidth": 9.37,
+        "shrinkFactor": 0.71,
+        "probPositive": 0.479
+      }
+    },
+    {
+      "id": "dual-convergence",
+      "name": "Dual-source convergence",
+      "hypothesis": "Two strong sources are enough; three may overfit",
+      "entry": {
+        "minSources": 2,
+        "maxSources": 2,
+        "minScore": 7.0,
+        "maxAgeDays": 10
+      },
+      "universe": {
+        "capTiers": [
+          "mid",
+          "small",
+          "large"
+        ],
+        "minScoreByCapTier": {
+          "large": 7.5,
+          "mid": 7.0,
+          "small": 7.0
+        }
+      },
+      "sizing": {
+        "method": "tier",
+        "sizes": {
+          "CONV-2": 1.5
+        }
+      },
+      "exit": {
+        "stopMethod": "ATR",
+        "atrMult": 2.0,
+        "takeProfitPct": 30,
+        "maxHoldDays": 45
+      },
+      "risk": {
+        "maxOpenPositions": 12,
+        "maxPctPerPosition": 4,
+        "maxPctPerSector": 25,
+        "minCashBuffer": 10
+      },
+      "validationStatus": "heuristic"
+    },
+    {
+      "id": "anomaly-edge",
+      "name": "Forensic anomaly only",
+      "hypothesis": "Cluster + nexus + late-filing patterns carry the real edge",
+      "entry": {
+        "minOverlays": 1,
+        "minScore": 5.5,
+        "maxAgeDays": 7,
+        "overlayKinds": [
+          "cluster",
+          "nexus",
+          "delay",
+          "policy"
+        ]
+      },
+      "universe": {
+        "capTiers": [
+          "mid",
+          "small",
+          "large",
+          "mega"
+        ],
+        "minScoreByCapTier": {
+          "mega": 7.0,
+          "large": 6.0,
+          "mid": 5.0,
+          "small": 5.0
+        }
+      },
+      "sizing": {
+        "method": "pattern-wr",
+        "baseSizePct": 1.5,
+        "minPatternWR": 0.55,
+        "minBacktestN": 5
+      },
+      "exit": {
+        "stopMethod": "ATR",
+        "atrMult": 2.0,
+        "takeProfitPct": 50,
+        "maxHoldDays": 90
+      },
+      "risk": {
+        "maxOpenPositions": 10,
+        "maxPctPerPosition": 4,
+        "maxPctPerSector": 25,
+        "minCashBuffer": 10
+      },
+      "dataSupported": false,
+      "auditEvidence": {
+        "baselineAvgAlpha": 7.93,
+        "auditedAvgAlpha": 11.75,
+        "delta": 3.82,
+        "n": 10,
+        "changes": [
+          {
+            "param": "exit.maxHoldDays",
+            "from": 60,
+            "to": 90
+          },
+          {
+            "param": "exit.takeProfitPct",
+            "from": 35,
+            "to": 50
+          },
+          {
+            "param": "entry.minScore",
+            "from": 5.0,
+            "to": 5.5
+          }
+        ]
+      },
+      "validationStatus": "weak",
+      "tradingMode": "probation",
+      "validationNote": "Positive out-of-sample but most of the in-sample edge did not survive. On probation: trades live at reduced conviction, watched closely.",
+      "walkForward": {
+        "splitDate": "2026-04-15",
+        "inSampleAlpha": 11.36,
+        "outOfSampleAlpha": 1.49,
+        "retentionPct": 13.0,
+        "oosN": 10,
+        "verdict": "weak"
+      },
+      "expectedAlpha": {
+        "n": 10,
+        "rawMean": 11.36,
+        "shrunkMean": 7.57,
+        "sd": 21.96,
+        "se": 6.94,
+        "ci90Lo": -1.37,
+        "ci90Hi": 24.09,
+        "ciHalfWidth": 12.73,
+        "shrinkFactor": 0.67,
+        "probPositive": 0.949
+      }
+    },
+    {
+      "id": "insider-only",
+      "name": "Insider-only Form 4",
+      "hypothesis": "Insiders know things; nothing else needed",
+      "entry": {
+        "requireSources": [
+          "insider"
+        ],
+        "minSourceStrength": 8,
+        "maxAgeDays": 14
+      },
+      "universe": {
+        "capTiers": [
+          "mid",
+          "small",
+          "large"
+        ],
+        "minScoreByCapTier": {
+          "large": 6.0,
+          "mid": 5.0,
+          "small": 5.0
+        },
+        "excludeOTC": true
+      },
+      "sizing": {
+        "method": "fixed",
+        "sizePct": 1.5
+      },
+      "exit": {
+        "stopMethod": "percent",
+        "stopPct": 12,
+        "takeProfitPct": 25,
+        "maxHoldDays": 60
+      },
+      "risk": {
+        "maxOpenPositions": 10,
+        "maxPctPerPosition": 3,
+        "maxPctPerSector": 25,
+        "minCashBuffer": 10
+      },
+      "validationStatus": "heuristic"
+    },
+    {
+      "id": "congress-nexus",
+      "name": "Congressional + committee nexus",
+      "hypothesis": "Lawmakers trading in their own committee's industries front-run policy",
+      "entry": {
+        "requireSources": [
+          "congress"
+        ],
+        "requireOverlay": "nexus",
+        "minNexusScore": 7,
+        "maxAgeDays": 14
+      },
+      "universe": {
+        "capTiers": [
+          "mid",
+          "small",
+          "large",
+          "mega"
+        ],
+        "minScoreByCapTier": {
+          "mega": 7.5,
+          "large": 6.5,
+          "mid": 5.5,
+          "small": 5.5
+        }
+      },
+      "sizing": {
+        "method": "fixed",
+        "sizePct": 1.5
+      },
+      "exit": {
+        "stopMethod": "percent",
+        "stopPct": 12,
+        "takeProfitPct": 25,
+        "maxHoldDays": 60
+      },
+      "risk": {
+        "maxOpenPositions": 8,
+        "maxPctPerPosition": 3,
+        "maxPctPerSector": 30,
+        "minCashBuffer": 10
+      },
+      "validationStatus": "heuristic"
+    },
+    {
+      "id": "activist-13d",
+      "name": "Activist 13D filing",
+      "hypothesis": "Named activist + 5%+ stake = catalyst within 12 months",
+      "entry": {
+        "requireSources": [
+          "activist"
+        ],
+        "minOwnershipPct": 5,
+        "requireNamedFiler": true,
+        "maxAgeDays": 30
+      },
+      "universe": {
+        "capTiers": [
+          "mid",
+          "small",
+          "large"
+        ],
+        "minScoreByCapTier": {
+          "large": 6.0,
+          "mid": 5.0,
+          "small": 5.0
+        },
+        "excludeOTC": true
+      },
+      "sizing": {
+        "method": "fixed",
+        "sizePct": 2.0
+      },
+      "exit": {
+        "stopMethod": "percent",
+        "stopPct": -18,
+        "takeProfitPct": 50,
+        "maxHoldDays": 180
+      },
+      "risk": {
+        "maxOpenPositions": 6,
+        "maxPctPerPosition": 4,
+        "maxPctPerSector": 30,
+        "minCashBuffer": 10
+      },
+      "dataSupported": false,
+      "auditEvidence": {
+        "baselineAvgAlpha": 11.52,
+        "auditedAvgAlpha": 16.62,
+        "delta": 5.1,
+        "n": 6,
+        "changes": [
+          {
+            "param": "exit.takeProfitPct",
+            "from": 40,
+            "to": 50
+          },
+          {
+            "param": "exit.stopPct",
+            "from": 15,
+            "to": -18
+          }
+        ]
+      },
+      "validationStatus": "untestable",
+      "tradingMode": "probation",
+      "validationNote": "Too few historical trades (n<8) to split for walk-forward. On probation until more data accrues.",
+      "expectedAlpha": {
+        "n": 6,
+        "rawMean": 12.55,
+        "shrunkMean": 6.84,
+        "sd": 31.68,
+        "se": 12.93,
+        "ci90Lo": -13.51,
+        "ci90Hi": 38.61,
+        "ciHalfWidth": 26.06,
+        "shrinkFactor": 0.55,
+        "probPositive": 0.834
+      }
+    },
+    {
+      "id": "ultra-fresh",
+      "name": "Ultra-fresh signals",
+      "hypothesis": "Signal age \u22643d is the only thing that matters; speed > stacking",
+      "entry": {
+        "minSources": 2,
+        "minScore": 6.5,
+        "maxAgeDays": 3
+      },
+      "universe": {
+        "capTiers": [
+          "mid",
+          "small",
+          "large"
+        ],
+        "minScoreByCapTier": {
+          "large": 7.0,
+          "mid": 6.5,
+          "small": 6.5
+        }
+      },
+      "sizing": {
+        "method": "fixed",
+        "sizePct": 1.0
+      },
+      "exit": {
+        "stopMethod": "percent",
+        "stopPct": 10,
+        "takeProfitPct": 25,
+        "maxHoldDays": 21
+      },
+      "risk": {
+        "maxOpenPositions": 15,
+        "maxPctPerPosition": 2,
+        "maxPctPerSector": 25,
+        "minCashBuffer": 10
+      },
+      "validationStatus": "validated",
+      "tradingMode": "live",
+      "validationNote": "Edge holds up out-of-sample in walk-forward validation. Cleared for live trading.",
+      "walkForward": {
+        "splitDate": "2026-04-15",
+        "inSampleAlpha": 3.16,
+        "outOfSampleAlpha": 2.24,
+        "retentionPct": 71.0,
+        "oosN": 15,
+        "verdict": "holds_up"
+      },
+      "dataSupported": true,
+      "expectedAlpha": {
+        "n": 15,
+        "rawMean": 3.16,
+        "shrunkMean": 2.37,
+        "sd": 11.82,
+        "se": 3.05,
+        "ci90Lo": -2.21,
+        "ci90Hi": 8.54,
+        "ciHalfWidth": 5.37,
+        "shrinkFactor": 0.75,
+        "probPositive": 0.85
+      }
+    },
+    {
+      "id": "mid-cap-only",
+      "name": "Mid-cap only convergence",
+      "hypothesis": "Mid-caps have the best signal-to-noise: real coverage but less institutional crowding",
+      "entry": {
+        "minSources": 1,
+        "minScore": 6.0,
+        "maxAgeDays": 14
+      },
+      "universe": {
+        "capTiers": [
+          "mid"
+        ],
+        "minScoreByCapTier": {
+          "mid": 6.5
+        },
+        "excludeOTC": true
+      },
+      "sizing": {
+        "method": "tier",
+        "sizes": {
+          "CONV-3": 3.0,
+          "CONV-2": 2.0,
+          "FORENSIC": 1.0
+        }
+      },
+      "exit": {
+        "stopMethod": "ATR",
+        "atrMult": 2.0,
+        "takeProfitPct": 35,
+        "maxHoldDays": 45
+      },
+      "risk": {
+        "maxOpenPositions": 10,
+        "maxPctPerPosition": 4,
+        "maxPctPerSector": 30,
+        "minCashBuffer": 10
+      },
+      "dataSupported": true,
+      "auditEvidence": {
+        "baselineAvgAlpha": 8.2,
+        "auditedAvgAlpha": 9.7,
+        "delta": 1.5,
+        "n": 10,
+        "changes": [
+          {
+            "param": "exit.takeProfitPct",
+            "from": 30,
+            "to": 35
+          },
+          {
+            "param": "entry.minScore",
+            "from": 6.5,
+            "to": 6.0
+          },
+          {
+            "param": "entry.minSources",
+            "from": 2,
+            "to": 1
+          }
+        ]
+      },
+      "validationStatus": "validated",
+      "tradingMode": "live",
+      "validationNote": "Edge holds up out-of-sample in walk-forward validation. Cleared for live trading.",
+      "walkForward": {
+        "splitDate": "2024-10-07",
+        "inSampleAlpha": 12.19,
+        "outOfSampleAlpha": 7.21,
+        "retentionPct": 59.0,
+        "oosN": 10,
+        "verdict": "holds_up"
+      },
+      "expectedAlpha": {
+        "n": 10,
+        "rawMean": 9.28,
+        "shrunkMean": 6.19,
+        "sd": 19.54,
+        "se": 6.18,
+        "ci90Lo": -2.04,
+        "ci90Hi": 20.61,
+        "ciHalfWidth": 11.32,
+        "shrinkFactor": 0.67,
+        "probPositive": 0.934
+      }
+    },
+    {
+      "id": "mega-cap-strict",
+      "name": "Mega-cap strict (high bar)",
+      "hypothesis": "For mega-caps to carry edge, the signal stack must be exceptional. Tests if mega-cap convergence ever beats SPY.",
+      "entry": {
+        "minSources": 4,
+        "minScore": 8.5,
+        "maxAgeDays": 10
+      },
+      "universe": {
+        "capTiers": [
+          "mega"
+        ],
+        "minScoreByCapTier": {
+          "mega": 8.5
+        }
+      },
+      "sizing": {
+        "method": "fixed",
+        "sizePct": 2.5
+      },
+      "exit": {
+        "stopMethod": "percent",
+        "stopPct": 8,
+        "takeProfitPct": 20,
+        "maxHoldDays": 30
+      },
+      "risk": {
+        "maxOpenPositions": 6,
+        "maxPctPerPosition": 5,
+        "maxPctPerSector": 35,
+        "minCashBuffer": 15
+      },
+      "validationStatus": "heuristic"
+    },
+    {
+      "id": "forensic-stack",
+      "name": "Forensic stack (rare combos)",
+      "hypothesis": "Real alpha is in rare overlay combinations (insider+late-filing, congress+nexus+cluster). Strictest filter \u2014 small n but biggest hypothesized edge.",
+      "entry": {
+        "minOverlays": 2,
+        "minScore": 5.0,
+        "maxAgeDays": 7,
+        "overlayKinds": [
+          "cluster",
+          "nexus",
+          "delay",
+          "policy"
+        ]
+      },
+      "universe": {
+        "capTiers": [
+          "mid",
+          "small",
+          "large"
+        ],
+        "minScoreByCapTier": {
+          "large": 6.0,
+          "mid": 5.0,
+          "small": 5.0
+        }
+      },
+      "sizing": {
+        "method": "pattern-wr",
+        "baseSizePct": 2.5,
+        "minPatternWR": 0.6,
+        "minBacktestN": 3
+      },
+      "exit": {
+        "stopMethod": "ATR",
+        "atrMult": 2.0,
+        "takeProfitPct": 40,
+        "maxHoldDays": 60
+      },
+      "risk": {
+        "maxOpenPositions": 6,
+        "maxPctPerPosition": 5,
+        "maxPctPerSector": 30,
+        "minCashBuffer": 15
+      },
+      "validationStatus": "heuristic"
+    },
+    {
+      "id": "chicanery-convergence",
+      "name": "Chicanery patterns",
+      "hypothesis": "Cross-source compromise patterns (lobbying \u00d7 member trade \u00d7 committee action, spousal conflicts, revolving doors, court capture, FARA convergence) front-run policy moves. Edge isn't clairvoyance \u2014 it's being inside the room when the action gets scheduled.",
+      "entry": {
+        "requireChicanery": true,
+        "minScore": 6.0,
+        "maxAgeDays": 21
+      },
+      "universe": {
+        "capTiers": [
+          "mega",
+          "large",
+          "mid",
+          "small"
+        ],
+        "minScoreByCapTier": {
+          "mega": 6.0,
+          "large": 6.0,
+          "mid": 6.0,
+          "small": 6.0
+        }
+      },
+      "sizing": {
+        "method": "fixed",
+        "sizePct": 2.5
+      },
+      "exit": {
+        "stopMethod": "percent",
+        "stopPct": 12,
+        "takeProfitPct": 120,
+        "maxHoldDays": 180
+      },
+      "risk": {
+        "maxOpenPositions": 8,
+        "maxPctPerPosition": 4,
+        "maxPctPerSector": 30,
+        "minCashBuffer": 10
+      },
+      "validationStatus": "overfit",
+      "validationNote": "Edge VANISHES out-of-sample (negative OOS alpha even with baseline params). Demoted from live trading \u2014 no new positions.",
+      "dataSupported": false,
+      "tradingMode": "demoted",
+      "walkForward": {
+        "splitDate": "2026-04-15",
+        "inSampleAlpha": 6.1,
+        "outOfSampleAlpha": -1.14,
+        "retentionPct": -19.0,
+        "oosN": 8,
+        "verdict": "overfit"
+      },
+      "expectedAlpha": {
+        "n": 8,
+        "rawMean": 6.1,
+        "shrunkMean": 3.75,
+        "sd": 23.62,
+        "se": 8.35,
+        "ci90Lo": -9.73,
+        "ci90Hi": 21.92,
+        "ciHalfWidth": 15.82,
+        "shrinkFactor": 0.62,
+        "probPositive": 0.767
+      }
+    },
+    {
+      "id": "breadth-anti-crowd",
+      "name": "Breadth (anti-crowd)",
+      "hypothesis": "Edge often lives in names the rest of the system has not piled into. Takes broad-quality signals (sources >= 2, score >= 5) but explicitly ranks UN-owned tickers first. Counter-correlates the rest of the portfolio so the dashboard is not 9 regimes deep on the same names.",
+      "entry": {
+        "minSources": 3,
+        "minScore": 5.0,
+        "maxAgeDays": 21,
+        "rankingMethod": "breadth"
+      },
+      "universe": {
+        "capTiers": [
+          "mega",
+          "large",
+          "mid",
+          "small"
+        ],
+        "minScoreByCapTier": {
+          "mega": 5.0,
+          "large": 5.0,
+          "mid": 5.0,
+          "small": 5.0
+        }
+      },
+      "sizing": {
+        "method": "fixed",
+        "sizePct": 1.5
+      },
+      "exit": {
+        "stopMethod": "percent",
+        "stopPct": 12,
+        "takeProfitPct": 60,
+        "maxHoldDays": 90
+      },
+      "risk": {
+        "maxOpenPositions": 18,
+        "maxPctPerPosition": 3,
+        "maxPctPerSector": 30,
+        "minCashBuffer": 10
+      },
+      "dataSupported": false,
+      "auditEvidence": {
+        "baselineAvgAlpha": 10.19,
+        "auditedAvgAlpha": 12.46,
+        "delta": 2.27,
+        "n": 18,
+        "changes": [
+          {
+            "param": "entry.minSources",
+            "from": 2,
+            "to": 3
+          }
+        ]
+      },
+      "validationStatus": "retired",
+      "tradingMode": "demoted",
+      "validationNote": "Retired 2026-05-30: forced diversification is the opposite of the sniper thesis. The user wants conviction concentration, not breadth.",
+      "walkForward": {
+        "splitDate": "2026-04-15",
+        "inSampleAlpha": 12.01,
+        "outOfSampleAlpha": 3.01,
+        "retentionPct": 25.0,
+        "oosN": 18,
+        "verdict": "weak"
+      },
+      "expectedAlpha": {
+        "n": 18,
+        "rawMean": 12.01,
+        "shrunkMean": 9.4,
+        "sd": 24.16,
+        "se": 5.69,
+        "ci90Lo": 2.11,
+        "ci90Hi": 21.92,
+        "ciHalfWidth": 9.91,
+        "shrinkFactor": 0.78,
+        "probPositive": 0.983
+      }
+    },
+    {
+      "id": "chicanery-x-congress",
+      "name": "Chicanery \u00d7 Congress",
+      "hypothesis": "Chicanery on its own is noisy. Combine a chicanery pattern with a confirmed Congressional trade on the same ticker \u2014 now you have two independent inside-the-room signals. Combo backtest: 62.5% WR, +18.84pp avg alpha vs 37.5% / +11.74pp for chicanery alone.",
+      "entry": {
+        "requireChicanery": true,
+        "requireSources": [
+          "congress"
+        ],
+        "minScore": 6.0,
+        "maxAgeDays": 21
+      },
+      "universe": {
+        "capTiers": [
+          "mega",
+          "large",
+          "mid",
+          "small"
+        ],
+        "minScoreByCapTier": {
+          "mega": 6.0,
+          "large": 6.0,
+          "mid": 6.0,
+          "small": 6.0
+        }
+      },
+      "sizing": {
+        "method": "fixed",
+        "sizePct": 3.5
+      },
+      "exit": {
+        "stopMethod": "percent",
+        "stopPct": 12,
+        "takeProfitPct": 120,
+        "maxHoldDays": 180
+      },
+      "risk": {
+        "maxOpenPositions": 6,
+        "maxPctPerPosition": 5,
+        "maxPctPerSector": 30,
+        "minCashBuffer": 10
+      },
+      "validationStatus": "hypothesis",
+      "validationNote": "Failed placebo test AND too few trades to validate. Demoted \u2014 trade only as a research hypothesis.",
+      "dataSupported": false,
+      "tradingMode": "demoted",
+      "expectedAlpha": {
+        "n": 6,
+        "rawMean": 14.81,
+        "shrunkMean": 8.08,
+        "sd": 22.23,
+        "se": 9.08,
+        "ci90Lo": -3.47,
+        "ci90Hi": 33.1,
+        "ciHalfWidth": 18.29,
+        "shrinkFactor": 0.55,
+        "probPositive": 0.949
+      }
+    },
+    {
+      "id": "sniper",
+      "name": "The Sniper",
+      "hypothesis": "When insiders buy their own stock with real money ahead of a specific catalyst (cluster buys, pre-catalyst loading), concentrate hard and let it run. Target 100-500% moves, not 10% scalps. Loose stop + wide trailing stop = capped downside, uncapped upside. Most of the time: cash.",
+      "entry": {
+        "requireSniper": true,
+        "minScore": 7.0,
+        "maxAgeDays": 30
+      },
+      "universe": {
+        "capTiers": [
+          "mega",
+          "large",
+          "mid",
+          "small"
+        ],
+        "minScoreByCapTier": {
+          "mega": 7.0,
+          "large": 7.0,
+          "mid": 7.0,
+          "small": 7.0
+        }
+      },
+      "sizing": {
+        "method": "fixed",
+        "sizePct": 12.0
+      },
+      "exit": {
+        "stopMethod": "percent",
+        "stopPct": 20,
+        "trailingStopPct": 40,
+        "maxHoldDays": 500
+      },
+      "risk": {
+        "maxOpenPositions": 5,
+        "maxPctPerPosition": 25,
+        "maxPctPerSector": 60,
+        "minCashBuffer": 0
+      },
+      "exemptConcentrationCap": true,
+      "validationStatus": "hypothesis",
+      "tradingMode": "probation",
+      "validationNote": "Exit structure proven (loose stop + trail catches fat tails). Entry edge is hypothesis-grade: only n=5 historical setups had deep price data. Forward paper trading will validate."
+    },
+    {
+      "id": "insider-x-institutional",
+      "name": "Insider \u00d7 Institutional",
+      "hypothesis": "Corporate insiders + tracked institutions (13F flows) buying the SAME name = highest-conviction signal in the system. Backtest: n=12, 83.3% WR, +18.72pp avg alpha, Sharpe +2.63, t=3.62 (SIGNIFICANT). Two specific signal TYPES beats stacking more signals.",
+      "entry": {
+        "requireSources": [
+          "insider",
+          "institutional"
+        ],
+        "minSources": 1,
+        "minScore": 5.5,
+        "maxAgeDays": 7
+      },
+      "universe": {
+        "capTiers": [
+          "mid",
+          "small",
+          "large",
+          "mega"
+        ],
+        "minScoreByCapTier": {
+          "mega": 8.5,
+          "large": 7.5,
+          "mid": 7.0,
+          "small": 7.0
+        },
+        "excludeOTC": true
+      },
+      "sizing": {
+        "method": "fixed",
+        "sizePct": 3.5
+      },
+      "exit": {
+        "stopMethod": "ATR",
+        "atrMult": 2.0,
+        "takeProfitPct": 50,
+        "maxHoldDays": 45
+      },
+      "risk": {
+        "maxOpenPositions": 10,
+        "maxPctPerPosition": 5,
+        "maxPctPerSector": 25,
+        "minCashBuffer": 10
+      },
+      "dataSupported": true,
+      "auditEvidence": {
+        "baselineAvgAlpha": 11.2,
+        "auditedAvgAlpha": 15.7,
+        "delta": 4.5,
+        "n": 10,
+        "changes": [
+          {
+            "param": "exit.takeProfitPct",
+            "from": 35,
+            "to": 50
+          },
+          {
+            "param": "entry.minScore",
+            "from": 6.0,
+            "to": 5.5
+          },
+          {
+            "param": "entry.minSources",
+            "from": 2,
+            "to": 1
+          }
+        ]
+      },
+      "validationStatus": "validated",
+      "tradingMode": "live",
+      "validationNote": "Edge holds up out-of-sample in walk-forward validation. Cleared for live trading.",
+      "walkForward": {
+        "splitDate": "2024-10-08",
+        "inSampleAlpha": 10.73,
+        "outOfSampleAlpha": 4.89,
+        "retentionPct": 46.0,
+        "oosN": 10,
+        "verdict": "holds_up"
+      },
+      "expectedAlpha": {
+        "n": 10,
+        "rawMean": 14.62,
+        "shrunkMean": 9.74,
+        "sd": 26.07,
+        "se": 8.24,
+        "ci90Lo": -0.5,
+        "ci90Hi": 29.73,
+        "ciHalfWidth": 15.11,
+        "shrinkFactor": 0.67,
+        "probPositive": 0.962
+      }
+    },
+    {
+      "id": "institutional-x-prediction",
+      "name": "Institutional \u00d7 Prediction",
+      "hypothesis": "Smart money flowing in PLUS the ML model independently flagging the same name. Quantitative + fundamental cross-confirmation. Backtest: n=12, 66.7% WR, +14.08pp avg alpha, Sharpe +1.96, t=2.26 (SIGNIFICANT).",
+      "entry": {
+        "requireSources": [
+          "institutional",
+          "prediction"
+        ],
+        "minSources": 1,
+        "minScore": 5.5,
+        "maxAgeDays": 7
+      },
+      "universe": {
+        "capTiers": [
+          "mid",
+          "small",
+          "large",
+          "mega"
+        ],
+        "minScoreByCapTier": {
+          "mega": 8.5,
+          "large": 7.5,
+          "mid": 7.0,
+          "small": 7.0
+        },
+        "excludeOTC": true
+      },
+      "sizing": {
+        "method": "fixed",
+        "sizePct": 2.5
+      },
+      "exit": {
+        "stopMethod": "ATR",
+        "atrMult": 2.0,
+        "takeProfitPct": 50,
+        "maxHoldDays": 45
+      },
+      "risk": {
+        "maxOpenPositions": 10,
+        "maxPctPerPosition": 4,
+        "maxPctPerSector": 25,
+        "minCashBuffer": 10
+      },
+      "dataSupported": false,
+      "auditEvidence": {
+        "baselineAvgAlpha": 11.8,
+        "auditedAvgAlpha": 15.4,
+        "delta": 3.6,
+        "n": 10,
+        "changes": [
+          {
+            "param": "exit.takeProfitPct",
+            "from": 35,
+            "to": 50
+          },
+          {
+            "param": "entry.minScore",
+            "from": 6.0,
+            "to": 5.5
+          },
+          {
+            "param": "entry.minSources",
+            "from": 2,
+            "to": 1
+          }
+        ]
+      },
+      "validationStatus": "overfit",
+      "tradingMode": "demoted",
+      "validationNote": "Edge VANISHES out-of-sample (negative OOS alpha even with baseline params). Demoted from live trading \u2014 no new positions.",
+      "walkForward": {
+        "splitDate": "2026-04-15",
+        "inSampleAlpha": 17.19,
+        "outOfSampleAlpha": -3.49,
+        "retentionPct": -20.0,
+        "oosN": 10,
+        "verdict": "overfit"
+      },
+      "expectedAlpha": {
+        "n": 10,
+        "rawMean": 13.04,
+        "shrunkMean": 8.7,
+        "sd": 27.2,
+        "se": 8.6,
+        "ci90Lo": -2.72,
+        "ci90Hi": 28.81,
+        "ciHalfWidth": 15.77,
+        "shrinkFactor": 0.67,
+        "probPositive": 0.935
+      }
+    },
+    {
+      "id": "model-backed-smart-money",
+      "name": "Prediction \u00d7 Insider \u00d7 Institutional",
+      "hypothesis": "The full quantitative + fundamental stack: ML model AND insider buying AND institutional accumulation, all on the same name. Three independent confirmations. Backtest: n=12, 66.7% WR, +9.90pp avg alpha, Sharpe +1.49, t=1.78 (borderline).",
+      "entry": {
+        "requireSources": [
+          "prediction",
+          "insider",
+          "institutional"
+        ],
+        "minSources": 2,
+        "minScore": 5.5,
+        "maxAgeDays": 7
+      },
+      "universe": {
+        "capTiers": [
+          "mid",
+          "small",
+          "large",
+          "mega"
+        ],
+        "minScoreByCapTier": {
+          "mega": 8.5,
+          "large": 7.5,
+          "mid": 7.0,
+          "small": 7.0
+        },
+        "excludeOTC": true
+      },
+      "sizing": {
+        "method": "fixed",
+        "sizePct": 3.0
+      },
+      "exit": {
+        "stopMethod": "ATR",
+        "atrMult": 2.0,
+        "takeProfitPct": 50,
+        "maxHoldDays": 45
+      },
+      "risk": {
+        "maxOpenPositions": 8,
+        "maxPctPerPosition": 5,
+        "maxPctPerSector": 30,
+        "minCashBuffer": 10
+      },
+      "dataSupported": false,
+      "auditEvidence": {
+        "baselineAvgAlpha": 8.66,
+        "auditedAvgAlpha": 11.29,
+        "delta": 2.63,
+        "n": 8,
+        "changes": [
+          {
+            "param": "exit.takeProfitPct",
+            "from": 35,
+            "to": 50
+          },
+          {
+            "param": "entry.minScore",
+            "from": 6.0,
+            "to": 5.5
+          },
+          {
+            "param": "entry.minSources",
+            "from": 3,
+            "to": 2
+          }
+        ]
+      },
+      "validationStatus": "overfit",
+      "tradingMode": "demoted",
+      "validationNote": "Edge VANISHES out-of-sample (negative OOS alpha even with baseline params). Demoted from live trading \u2014 no new positions.",
+      "walkForward": {
+        "splitDate": "2026-04-15",
+        "inSampleAlpha": 11.77,
+        "outOfSampleAlpha": -1.36,
+        "retentionPct": -12.0,
+        "oosN": 8,
+        "verdict": "overfit"
+      },
+      "expectedAlpha": {
+        "n": 8,
+        "rawMean": 9.08,
+        "shrunkMean": 5.59,
+        "sd": 27.1,
+        "se": 9.58,
+        "ci90Lo": -9.07,
+        "ci90Hi": 27.24,
+        "ciHalfWidth": 18.15,
+        "shrinkFactor": 0.62,
+        "probPositive": 0.828
+      }
+    }
+  ],
+  "version": 1
+}

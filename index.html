@@ -21,8 +21,8 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 
   <!-- Styles -->
-  <link rel="stylesheet" href="./base.css?v=20260522a">
-  <link rel="stylesheet" href="./style.css?v=20260522a">
+  <link rel="stylesheet" href="./base.css?v=20260530c">
+  <link rel="stylesheet" href="./style.css?v=20260530c">
 </head>
 <body>
   <a href="#main-content" class="sr-only">Skip to content</a>
@@ -71,6 +71,10 @@
           <button class="view-btn" data-view="backtest">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
             Backtest
+          </button>
+          <button class="view-btn view-btn--muted" data-view="equity">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+            Equity <span class="view-btn-tag">Paused</span>
           </button>
         </div>
       </div>
@@ -139,6 +143,25 @@
 
       <!-- ===== INTELLIGENCE VIEW ===== -->
       <div class="view-intelligence intel-clean" id="view-intelligence">
+
+        <!-- ===== STRATEGY PIVOT BANNER — signals now express via prediction markets ===== -->
+        <section class="strategy-pivot" id="strategy-pivot" aria-label="Strategy status">
+          <div class="strategy-pivot-inner" id="strategy-pivot-inner">
+            <div class="sp-loading">Loading strategy status...</div>
+          </div>
+        </section>
+
+        <!-- ===== SMART MONEY vs. THE PREDICTION MARKET — the product centerpiece ===== -->
+        <section class="smartmoney-section" id="smartmoney-section" aria-label="Smart money vs. the prediction market">
+          <div class="sm-head">
+            <div>
+              <div class="sm-kicker">Smart Money vs. The Prediction Market</div>
+              <div class="sm-sub">Liquid Polymarket policy bets, set against the equity sector that expresses them and whether smart money is already positioned there.</div>
+            </div>
+            <span class="sm-meta" id="smartmoney-meta"></span>
+          </div>
+          <div class="sm-grid" id="smartmoney-grid"><div class="pm-loading">Loading smart-money read...</div></div>
+        </section>
 
         <!-- ===== AUTOPILOT HERO — the live automated trader, top of the page ===== -->
         <section class="autopilot-section" id="regime-runner-section" aria-label="Autopilot">
@@ -495,6 +518,14 @@
           <div id="alpha-open-positions"></div>
         </section>
 
+        <!-- ===== EVERYTHING BELOW IS COLLAPSED BY DEFAULT — Autopilot is the only visible thing ===== -->
+        <details class="manual-collapse">
+          <summary class="manual-collapse-summary">
+            <span class="manual-collapse-icon">▸</span>
+            <span class="manual-collapse-label">Manual book + research panels</span>
+            <span class="manual-collapse-hint">Sniper Board · Holdings · Performance · Attribution · Regime Lab · Alpha Read</span>
+          </summary>
+
         <!-- SNIPER BOARD — fused conviction deck (replaces Daily Picks + Active Trade Signals) -->
         <section class="trade-signals-section sniper-board-section" id="trade-signals-section" aria-label="Sniper Board">
           <div class="section-header">
@@ -608,6 +639,9 @@
             <div class="alpha-read-loading">Reading the tape…</div>
           </div>
         </section>
+
+        </details>
+        <!-- ===== END collapsed-by-default block ===== -->
 
         <!-- ADVANCED SECTIONS (collapsed by default for simplicity) -->
         <div class="advanced-sections-toggle">
@@ -849,6 +883,74 @@
           <div class="pm-expr-grid" id="pm-expr-grid"><div style="color:var(--color-text-muted);padding:var(--space-6);text-align:center;font-family:var(--font-mono);font-size:var(--text-sm);">Loading prediction-market expressions...</div></div>
         </section>
 
+        <!-- ============================================================
+             PREDICTION-MARKET DESKS (A / B / C)
+             ============================================================ -->
+        <section class="alpha-section alpha-pmdesks-section" aria-label="Prediction-market desks">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+              Prediction-Market Desks
+            </span>
+            <span class="section-hint">Paper books on prediction-market edge. Autopilot, same review machinery as the equity books. Paper only.</span>
+          </div>
+          <div class="pmbooks-scoreboard" id="pmbooks-scoreboard"><div class="pm-loading">Loading PM books...</div></div>
+        </section>
+
+        <!-- DESK C — Signal Lead-Lag to PM -->
+        <section class="alpha-section alpha-pmleadlag-section" aria-label="Signal lead-lag to prediction markets">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><path d="M3 17l6-6 4 4 8-8"/><path d="M17 7h4v4"/></svg>
+              Signal Lead-Lag to PM <span class="pm-desk-tag">C</span>
+            </span>
+            <span class="section-hint">Smart-money equity signals routed to PM contracts where our implied probability exceeds the market price. Feeds the pm-leadlag book.</span>
+          </div>
+          <div class="pm-leadlag-study" id="pm-leadlag-study"></div>
+          <div class="pm-leadlag-grid" id="pm-leadlag-grid"><div class="pm-loading">Loading lead-lag ideas...</div></div>
+        </section>
+
+        <!-- DESK B — Merger Arb x PM Disagreement -->
+        <section class="alpha-section alpha-pmdisagree-section" aria-label="Merger arb prediction-market disagreement">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></svg>
+              Merger Arb x PM Disagreement <span class="pm-desk-tag">B</span>
+            </span>
+            <span class="section-hint">Deal-close odds: our view vs the Polymarket price. The gap is the trade. Feeds the pm-mergerarb book.</span>
+          </div>
+          <div class="pm-disagree-grid" id="pm-disagree-grid"><div class="pm-loading">Loading deal disagreements...</div></div>
+        </section>
+
+        <!-- DESK A — Structural Arb Scanner -->
+        <section class="alpha-section alpha-pmstructural-section" aria-label="Polymarket structural arbitrage scanner">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+              PM Structural Arb Scanner <span class="pm-desk-tag">A</span>
+            </span>
+            <span class="section-hint">View-free mispricings on live Polymarket: dutch books, dominated orderings, duplicate divergence. Verify resolution criteria before trading.</span>
+          </div>
+          <div class="pm-structural-meta" id="pm-structural-meta" style="margin-bottom:var(--space-3);font-family:var(--font-mono);font-size:var(--text-xs);color:var(--color-text-muted);"></div>
+          <div class="pm-structural-grid" id="pm-structural-grid"><div class="pm-loading">Loading structural scanner...</div></div>
+        </section>
+
+        <!-- PM STRATEGY BACKTEST — historical replay on real Polymarket prices -->
+        <section class="alpha-section alpha-pmbacktest-section" aria-label="PM strategy backtest">
+          <div class="section-header">
+            <span class="section-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:4px"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-6"/></svg>
+              PM Strategy Backtest
+            </span>
+            <span class="section-hint">Historical replay on real Polymarket price series. Slow to compute; cached after the first run.</span>
+          </div>
+          <div class="pm-bt-controls">
+            <button id="pm-bt-run" class="pm-bt-run-btn">Run Backtest</button>
+            <span id="pm-bt-status" class="pm-bt-status"></span>
+          </div>
+          <div class="pm-bt-grid" id="pm-bt-grid"><div class="pm-loading">Backtest not run yet. Click Run Backtest (takes 1 to 2 minutes the first time).</div></div>
+        </section>
+
         <!-- COMMODITIES / CROSS-ASSET — CFTC COT positioning + equity confluence -->
         <section class="alpha-section alpha-cot-section" aria-label="Commodities & cross-asset convergence">
           <div class="section-header">
@@ -1023,6 +1125,17 @@
         <div style="color:var(--color-text-muted);padding:var(--space-8);text-align:center;font-family:var(--font-mono);">Loading backtest engine...</div>
       </div>
 
+      <!-- EQUITY (PAUSED) — the retired equity-execution strategy, relocated here -->
+      <div class="view-equity" id="view-equity" style="display:none;">
+        <section class="equity-legacy-banner" aria-label="Equity strategy status">
+          <div class="elb-inner">
+            <div class="elb-title">Equity Execution <span class="elb-tag">Paused</span></div>
+            <div class="elb-sub">The equity stock-picking strategy is retired and the autopilot fleet is halted. These panels (autopilot, sniper, paper portfolio, performance, attribution, regime lab) are kept here for reference and analysis. The active strategy is now prediction-market expression, see the Alpha Edge tab. The fleet can be resumed, but the backtest did not support the equity execution edge.</div>
+          </div>
+        </section>
+        <!-- equity-execution sections are relocated into this container by _buildEquityTab() in app.js -->
+      </div>
+
       <!-- WATCHLIST (collapsible section) -->
       <section class="watchlist-section" id="watchlist-section" style="display:none;" aria-label="Watchlist">
         <div class="section-header">
@@ -1153,8 +1266,8 @@
   </div>
 
   <!-- Scripts -->
-  <script src="./data.js?v=20260522a"></script>
-  <script src="./alpha_data.js?v=20260522a"></script>
-  <script src="./app.js?v=20260522a"></script>
+  <script src="./data.js?v=20260530c"></script>
+  <script src="./alpha_data.js?v=20260530c"></script>
+  <script src="./app.js?v=20260530c"></script>
 </body>
 </html>
